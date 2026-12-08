@@ -12,7 +12,7 @@ CODEMETA = ROOT / "codemeta.json"
 ZENODO = ROOT / ".zenodo.json"
 HEADER = ROOT / "include" / "mopacc.h"
 README = ROOT / "README.md"
-RGPOT_GUIDE = ROOT / "docs" / "rgpot-integration.md"
+RGPOT_GUIDE = ROOT / "docs" / "orgmode" / "rgpot-integration.org"
 PIXI = ROOT / "pixi.toml"
 CONSUMER = ROOT / "tests" / "test_installed_pkgconfig_consumer.py"
 

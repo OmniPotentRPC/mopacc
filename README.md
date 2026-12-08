@@ -11,7 +11,7 @@ relax, and vibrational evaluation, conventional or MOZYME. Omitted
 params default the Hamiltonian to AM1. Do not grow NWChem or CPMD for
 this. Do not wrap the `mopac` executable.
 
-See [docs/rgpot-integration.md](docs/rgpot-integration.md) for the packed
+See [docs/orgmode/rgpot-integration.org](docs/orgmode/rgpot-integration.org) for the packed
 `MopacCParams` contract, units, and `MOPACC_LIBRARY` /
 `RGPOT_MOPACC_ENGINE` discovery. Params are **not Cap'n Proto**.
 

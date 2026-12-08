@@ -1,0 +1,42 @@
+#+TITLE: mopacc
+
+Split rgpot engine for OpenMOPAC =libmopac.so=. Same shape as
+[[https://github.com/OmniPotentRPC/nwchemc][nwchemc]] and
+[[https://github.com/OmniPotentRPC/cpmdc][cpmdc]]: rgpot dlopens
+=libmopacc.so=, and this tree provides the stable C ABI.
+
+This is the OpenMOPAC potential surface: every =mopac_system.model=
+(PM7, PM6-D3H4, PM6-ORG, PM6, AM1, RM1), COSMO, lattice, SCF, geometry
+relax, and vibrational evaluation, conventional or MOZYME. Omitted
+params default the Hamiltonian to AM1.
+
+* Build and install
+
+Stub (no =libmopac=; =mopacc_available() == 0=):
+
+#+begin_src sh
+meson setup build
+meson compile -C build
+meson test -C build
+#+end_src
+
+Install header and =mopacc.pc= (=soversion= 1):
+
+#+begin_src sh
+meson setup build --prefix "$PWD/prefix"
+meson install -C build
+export PKG_CONFIG_PATH="$PWD/prefix/lib/pkgconfig:$PWD/prefix/lib64/pkgconfig"
+pkg-config --cflags --libs mopacc
+#+end_src
+
+* Documentation
+
+- [[file:rgpot-integration.org][rgpot integration guide]] — packed =MopacCParams= contract, units, environment variables, and dlopen ABI surface
+
+#+begin_export rst
+.. toctree::
+   :maxdepth: 2
+   :hidden:
+
+   rgpot-integration
+#+end_export
