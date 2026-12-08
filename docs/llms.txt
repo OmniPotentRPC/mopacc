@@ -1,0 +1,7 @@
+# mopacc
+
+> Stable C ABI shim for embedding OpenMOPAC (`libmopac.so`) as an rgpot quantum-chemistry engine via packed `MopacCParams` structs.
+
+- Source: https://github.com/OmniPotentRPC/mopacc
+- Docs (Org-mode): `docs/orgmode/index.org`, `docs/orgmode/rgpot-integration.org`
+- Units: Angstrom input; Hartree energy; Hartree/Bohr gradients and forces

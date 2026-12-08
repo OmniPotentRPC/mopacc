@@ -9,7 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = Path(os.environ.get("MOPACC_HEADER_PATH", ROOT / "include" / "mopacc.h"))
 README = Path(os.environ.get("MOPACC_README_PATH", ROOT / "README.md"))
 RGPOT_GUIDE = Path(
-    os.environ.get("MOPACC_RGPOT_GUIDE_PATH", ROOT / "docs" / "rgpot-integration.md")
+    os.environ.get(
+        "MOPACC_RGPOT_GUIDE_PATH", ROOT / "docs" / "orgmode" / "rgpot-integration.org"
+    )
 )
 
 DECL_RE = re.compile(
@@ -88,7 +90,7 @@ class ReadmeAbiSurfaceTest(unittest.TestCase):
 
     def test_rgpot_integration_guide_covers_packed_params_contract(self):
         readme = README.read_text(encoding="utf-8")
-        self.assertIn("docs/rgpot-integration.md", readme)
+        self.assertIn("docs/orgmode/rgpot-integration.org", readme)
         self.assertTrue(RGPOT_GUIDE.exists())
 
         guide = RGPOT_GUIDE.read_text(encoding="utf-8")
