@@ -13,8 +13,8 @@ authors:
     orcid: "https://orcid.org/0000-0002-2393-8056"
 repository-code: "https://github.com/OmniPotentRPC/mopacc"
 license: MIT
-version: "0.2.0"
-date-released: "2026-11-25"
+version: "0.2.1"
+date-released: "2026-12-08"
 keywords:
   - OpenMOPAC
   - MOPAC
