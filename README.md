@@ -33,7 +33,10 @@ ABI units: Angstrom in, Hartree and Hartree/Bohr out. Converted from
 Dipole is Debye. Stress is GPa Voigt.
 
 Params are a packed `MopacCParams`. NULL / size 0 is charge 0, closed
-shell, vacuum, conventional solver, AM1.
+shell, vacuum, conventional solver, AM1. Any other blob must not end
+inside a field. A rejected blob leaves stored params unchanged. The
+24-byte prefix stops at `tolerance`. The 32-byte ABI 1 prefix stops
+before `epsilon`.
 
 The public ABI does not expose C++ or Rust types:
 

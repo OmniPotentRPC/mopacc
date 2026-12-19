@@ -54,8 +54,12 @@ extern "C" {
 #define MOPACC_SOLVER_MOZYME 1
 
 /**
- * Sticky method options. Omit the buffer for charge 0, closed shell,
- * vacuum, conventional solver, AM1.
+ * Sticky method options. Omit the buffer (NULL or size 0) for charge 0,
+ * closed shell, vacuum, conventional solver, AM1. A shorter blob is
+ * accepted only when it does not end inside a field; omitted tail fields
+ * stay at those defaults. The 24-byte prefix stops at tolerance. The
+ * 32-byte ABI 1 prefix stops before epsilon. A rejected blob leaves
+ * previously stored params unchanged.
  */
 typedef struct MopacCParams {
   int charge;       /**< net charge */

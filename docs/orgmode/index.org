@@ -20,7 +20,7 @@ meson compile -C build
 meson test -C build
 #+end_src
 
-Install header and =mopacc.pc= (=soversion= 1):
+Install header and =mopacc.pc= (=soversion= 2):
 
 #+begin_src sh
 meson setup build --prefix "$PWD/prefix"

@@ -65,7 +65,7 @@ class MesonInstallContractTest(unittest.TestCase):
         self.assertIsNotNone(project)
         version = re.search(r"version:\s*'([^']+)'", project.group(1))
         self.assertIsNotNone(version)
-        self.assertEqual(version.group(1), "0.2.0")
+        self.assertEqual(version.group(1), "0.2.1")
         pixi = PIXI.read_text(encoding="utf-8")
         self.assertRegex(
             pixi, r'(?m)^version = "%s"$' % re.escape(version.group(1))
@@ -158,7 +158,7 @@ class MesonInstallContractTest(unittest.TestCase):
 
     def test_rgpot_guide_requires_exact_abi(self):
         guide = RGPOT_GUIDE.read_text(encoding="utf-8")
-        self.assertIn("`mopacc_c_abi_version() == 2`", guide)
+        self.assertIn("=mopacc_c_abi_version() == 2=", guide)
         self.assertNotRegex(guide, r"mopacc_c_abi_version\(\)\s*>=")
 
     def test_rgpot_guide_params_example_sets_every_field(self):

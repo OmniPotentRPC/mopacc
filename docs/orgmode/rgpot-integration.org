@@ -36,7 +36,11 @@ Use this as the merge/pr decision point:
 * Params
 
 =MopacCParams= is a POD copied by size. NULL / size 0 means charge 0,
-closed shell, vacuum, conventional solver, AM1.
+closed shell, vacuum, conventional solver, AM1. Any other blob shorter
+than 24 bytes, or one that ends inside a field, is rejected and does not
+replace stored params. A prefix that ends before a later field keeps that
+field at its default. On LP64 the original prefix is 24 bytes (through
+=tolerance=) and the ABI 1 prefix is 32 bytes (before =epsilon=).
 
 | Field | Meaning |
 |-------+---------|
@@ -68,8 +72,10 @@ mopacc_session_destroy(session);
 #+end_src
 
 =mopacc_energy_gradient()= is the matching one-shot path. Session reuse keeps
-OpenMOPAC =mopac_state= across calls. The process-global OpenMOPAC API is not
-thread-safe.
+OpenMOPAC =mopac_state= across calls with the same atom count. A different
+atom count, or a successful =mopacc_session_set_params= /
+=mopacc_session_set_cell= that changes the stored value, drops that state.
+The process-global OpenMOPAC API is not thread-safe.
 
 * Units
 

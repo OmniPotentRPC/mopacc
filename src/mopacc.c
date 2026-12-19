@@ -2,18 +2,25 @@
 
 #include "mopac.h"
 
+#include <float.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifndef MOPACC_VERSION_STRING
-#define MOPACC_VERSION_STRING "0.2.0"
+#define MOPACC_VERSION_STRING "0.2.1"
 #endif
 
 /* CODATA 2018. OpenMOPAC heat is kcal/mol; coord_deriv is kcal/mol/A. */
 static const double KCAL_PER_HARTREE = 627.5094740631;
 static const double ANG_PER_BOHR = 0.529177210903;
+
+_Static_assert(sizeof(MopacCParams) == 48, "MopacCParams ABI size");
+_Static_assert(offsetof(MopacCParams, epsilon) == 32,
+               "ABI1 prefix ends at epsilon");
+_Static_assert(sizeof(MopacCResult) == 600, "MopacCResult ABI size");
 
 struct MopacCCell {
   int nlattice;
@@ -28,6 +35,7 @@ struct MopacCSession {
   struct mopac_state state;
   struct mozyme_state zstate;
   int n_last;
+  int state_natom;
   double *charges;
 };
 
@@ -44,6 +52,49 @@ static void set_error(const char *msg) {
   snprintf(g_last_error, sizeof(g_last_error), "%s", msg ? msg : "");
 }
 
+static int real_ok(double x) { return x <= DBL_MAX && x >= -DBL_MAX; }
+
+static int reals_ok(const double *v, int n) {
+  int i;
+  if (v == NULL) {
+    return 0;
+  }
+  for (i = 0; i < n; ++i) {
+    if (!real_ok(v[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* 1: field fully inside the blob. 0: field starts at or past n.
+   -1: n ends inside the field. */
+static int field_coverage(size_t n, size_t off, size_t sz) {
+  if (sz > (size_t)-1 - off) {
+    return -1;
+  }
+  if (n >= sizeof(MopacCParams) || n >= off + sz) {
+    return 1;
+  }
+  if (n > off) {
+    return -1;
+  }
+  return 0;
+}
+
+static int params_prefix_ok(size_t n) {
+  if (field_coverage(n, offsetof(MopacCParams, charge), sizeof(int)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, spin), sizeof(int)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, model), sizeof(int)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, tolerance), sizeof(double)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, max_time), sizeof(int)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, epsilon), sizeof(double)) < 0 ||
+      field_coverage(n, offsetof(MopacCParams, solver), sizeof(int)) < 0) {
+    return 0;
+  }
+  return 1;
+}
+
 static MopacCParams default_params(void) {
   MopacCParams p;
   memset(&p, 0, sizeof(p));
@@ -56,44 +107,75 @@ static MopacCParams default_params(void) {
 }
 
 static int parse_params(const void *params, size_t n, MopacCParams *out) {
-  *out = default_params();
+  MopacCParams tmp = default_params();
+  int cov;
+  size_t ncopy;
   if (params == NULL || n == 0) {
+    *out = tmp;
     return 0;
   }
-  /* Older blobs stop after max_time (24–32 bytes). Copy what arrived. */
+  /* Original MopacCParams ended at tolerance (24 bytes). ABI 1 is 32. */
   if (n < 24) {
     set_error("mopacc params blob smaller than the original MopacCParams");
     return -1;
   }
-  memcpy(out, params, n < sizeof(*out) ? n : sizeof(*out));
-  if (out->model < 0 || out->model > MOPACC_MODEL_RM1) {
+  if (!params_prefix_ok(n)) {
+    set_error("mopacc params blob splits a field");
+    return -1;
+  }
+  ncopy = n < sizeof(tmp) ? n : sizeof(tmp);
+  memcpy(&tmp, params, ncopy);
+
+  cov = field_coverage(n, offsetof(MopacCParams, tolerance), sizeof(double));
+  if (cov == 0) {
+    tmp.tolerance = 1.0;
+  } else if (!real_ok(tmp.tolerance)) {
+    set_error("mopacc tolerance is not finite");
+    return -1;
+  } else if (tmp.tolerance <= 0.0) {
+    tmp.tolerance = 1.0;
+  }
+
+  cov = field_coverage(n, offsetof(MopacCParams, max_time), sizeof(int));
+  if (cov == 0 || tmp.max_time <= 0) {
+    tmp.max_time = 3600;
+  }
+
+  cov = field_coverage(n, offsetof(MopacCParams, epsilon), sizeof(double));
+  if (cov == 0) {
+    tmp.epsilon = 1.0;
+  } else if (!real_ok(tmp.epsilon)) {
+    set_error("mopacc epsilon is not finite");
+    return -1;
+  } else if (tmp.epsilon <= 0.0) {
+    tmp.epsilon = 1.0;
+  }
+
+  cov = field_coverage(n, offsetof(MopacCParams, solver), sizeof(int));
+  if (cov == 0) {
+    tmp.solver = MOPACC_SOLVER_MOPAC;
+  }
+
+  if (tmp.model < 0 || tmp.model > MOPACC_MODEL_RM1) {
     set_error("mopacc model out of range (0 PM7 .. 5 RM1)");
     return -1;
   }
-  if (n < offsetof(MopacCParams, epsilon) || out->epsilon <= 0.0) {
-    out->epsilon = 1.0;
-  }
-  if (n < offsetof(MopacCParams, solver)) {
-    out->solver = MOPACC_SOLVER_MOPAC;
-  }
-  if (out->solver != MOPACC_SOLVER_MOPAC &&
-      out->solver != MOPACC_SOLVER_MOZYME) {
+  if (tmp.solver != MOPACC_SOLVER_MOPAC &&
+      tmp.solver != MOPACC_SOLVER_MOZYME) {
     set_error("mopacc solver must be 0 (mopac) or 1 (mozyme)");
     return -1;
   }
-  if (out->tolerance <= 0.0) {
-    out->tolerance = 1.0;
-  }
-  if (out->max_time <= 0) {
-    out->max_time = 3600;
-  }
+  *out = tmp;
   return 0;
 }
 
 static int parse_cell(const double *lattice_ang, int nlattice,
                       int nlattice_move, double pressure,
                       struct MopacCCell *out) {
-  memset(out, 0, sizeof(*out));
+  struct MopacCCell tmp;
+  int i;
+  int k;
+  memset(&tmp, 0, sizeof(tmp));
   if (nlattice < 0 || nlattice > 3) {
     set_error("mopacc nlattice must be 0..3");
     return -1;
@@ -106,17 +188,39 @@ static int parse_cell(const double *lattice_ang, int nlattice,
     set_error("mopacc nlattice_move out of range");
     return -1;
   }
-  out->nlattice = nlattice;
-  out->nlattice_move = nlattice_move;
-  out->pressure = pressure;
-  if (nlattice > 0) {
-    memcpy(out->lattice, lattice_ang, (size_t)nlattice * 3u * sizeof(double));
+  if (!real_ok(pressure)) {
+    set_error("mopacc pressure is not finite");
+    return -1;
   }
+  if (nlattice > 0) {
+    for (i = 0; i < nlattice; ++i) {
+      int nonzero = 0;
+      for (k = 0; k < 3; ++k) {
+        double c = lattice_ang[(size_t)i * 3u + (size_t)k];
+        if (!real_ok(c)) {
+          set_error("mopacc lattice is not finite");
+          return -1;
+        }
+        if (c != 0.0) {
+          nonzero = 1;
+        }
+      }
+      if (!nonzero) {
+        set_error("mopacc lattice vector has zero length");
+        return -1;
+      }
+    }
+    memcpy(tmp.lattice, lattice_ang, (size_t)nlattice * 3u * sizeof(double));
+  }
+  tmp.nlattice = nlattice;
+  tmp.nlattice_move = nlattice_move;
+  tmp.pressure = pressure;
+  *out = tmp;
   return 0;
 }
 
 static MopacCParams active_params(const void *params, size_t n, int *ok) {
-  MopacCParams p;
+  MopacCParams p = default_params();
   if (params != NULL && n > 0) {
     *ok = parse_params(params, n, &p) == 0;
     return p;
@@ -126,43 +230,66 @@ static MopacCParams active_params(const void *params, size_t n, int *ok) {
     return g_params;
   }
   *ok = 1;
-  return default_params();
+  return p;
 }
 
 static void copy_errors(const struct mopac_properties *prop, char *dst,
                         size_t dst_n) {
-  if (prop->nerror <= 0 || prop->error_msg == NULL) {
-    snprintf(dst, dst_n, "ok");
+  if (prop->nerror > 0) {
+    const char *msg = "mopac error";
+    if (prop->error_msg != NULL && prop->error_msg[0] != NULL &&
+        prop->error_msg[0][0] != '\0') {
+      msg = prop->error_msg[0];
+    }
+    snprintf(dst, dst_n, "%s", msg);
     return;
   }
-  snprintf(dst, dst_n, "%s", prop->error_msg[0] ? prop->error_msg[0] : "mopac error");
+  snprintf(dst, dst_n, "ok");
 }
 
-static void store_charges(int n_atoms, const double *src, double **dst,
-                          int *n_last) {
+static void drop_charges(double **dst, int *n_last) {
+  if (dst == NULL || n_last == NULL) {
+    return;
+  }
   free(*dst);
   *dst = NULL;
   *n_last = 0;
+}
+
+static int store_charges(int n_atoms, const double *src, double **dst,
+                         int *n_last) {
+  drop_charges(dst, n_last);
   if (src == NULL || n_atoms <= 0) {
-    return;
+    return 0;
+  }
+  if ((size_t)n_atoms > ((size_t)-1) / sizeof(double)) {
+    return -1;
   }
   *dst = (double *)malloc((size_t)n_atoms * sizeof(double));
   if (*dst == NULL) {
-    return;
+    return -1;
   }
   memcpy(*dst, src, (size_t)n_atoms * sizeof(double));
   *n_last = n_atoms;
+  return 0;
 }
 
-static void fill_result_props(MopacCResult *r, const struct mopac_properties *prop,
-                              int n_atoms, double *grad_h_bohr, int want_grad,
+static void fill_result_props(MopacCResult *r,
+                              const struct mopac_properties *prop, int n_atoms,
+                              double *grad_h_bohr, int want_grad,
                               double *coord_update_ang, double *freq_cm,
                               double *disp) {
   int i;
-  int n3 = n_atoms * 3;
+  int n3;
+  size_t nd;
   r->energy_h = prop->heat / KCAL_PER_HARTREE;
   memcpy(r->dipole_debye, prop->dipole, sizeof(r->dipole_debye));
   memcpy(r->stress_gpa, prop->stress, sizeof(r->stress_gpa));
+  if (n_atoms <= 0 || n_atoms > INT_MAX / 3) {
+    return;
+  }
+  n3 = n_atoms * 3;
+  nd = (size_t)n3;
   if (want_grad && grad_h_bohr != NULL && prop->coord_deriv != NULL) {
     for (i = 0; i < n3; ++i) {
       grad_h_bohr[i] =
@@ -170,15 +297,57 @@ static void fill_result_props(MopacCResult *r, const struct mopac_properties *pr
     }
   }
   if (coord_update_ang != NULL && prop->coord_update != NULL) {
-    memcpy(coord_update_ang, prop->coord_update,
-           (size_t)n3 * sizeof(double));
+    memcpy(coord_update_ang, prop->coord_update, nd * sizeof(double));
   }
   if (freq_cm != NULL && prop->freq != NULL) {
-    memcpy(freq_cm, prop->freq, (size_t)n3 * sizeof(double));
+    memcpy(freq_cm, prop->freq, nd * sizeof(double));
   }
-  if (disp != NULL && prop->disp != NULL) {
-    memcpy(disp, prop->disp, (size_t)n3 * (size_t)n3 * sizeof(double));
+  if (disp != NULL && prop->disp != NULL &&
+      nd <= (((size_t)-1) / sizeof(double)) / nd) {
+    memcpy(disp, prop->disp, nd * nd * sizeof(double));
   }
+}
+
+static MopacCResult bail(const char *msg) {
+  MopacCResult r;
+  memset(&r, 0, sizeof(r));
+  set_error(msg);
+  snprintf(r.message, sizeof(r.message), "%s", msg ? msg : "");
+  return r;
+}
+
+static MopacCResult fail_props(struct mopac_properties *prop, const char *msg,
+                               double **charge_store, int *n_last) {
+  MopacCResult r = bail(msg);
+  drop_charges(charge_store, n_last);
+  destroy_mopac_properties(prop);
+  return r;
+}
+
+static void clear_restart(struct mopac_state *st, struct mozyme_state *zst) {
+  destroy_mopac_state(st);
+  destroy_mozyme_state(zst);
+  memset(st, 0, sizeof(*st));
+  memset(zst, 0, sizeof(*zst));
+  st->mpack = 0;
+  zst->numat = 0;
+}
+
+static void clear_session_state(MopacCSession *session) {
+  clear_restart(&session->state, &session->zstate);
+  drop_charges(&session->charges, &session->n_last);
+  session->state_natom = 0;
+}
+
+static MopacCResult fail_ran(struct mopac_properties *prop, const char *msg,
+                             struct mopac_state *st, struct mozyme_state *zst,
+                             int *state_natom, int fresh_restart,
+                             double **charge_store, int *n_last) {
+  if (fresh_restart && state_natom != NULL) {
+    clear_restart(st, zst);
+    *state_natom = 0;
+  }
+  return fail_props(prop, msg, charge_store, n_last);
 }
 
 static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell,
@@ -187,29 +356,45 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
                             struct mozyme_state *zst, enum MopacOp op,
                             double *grad_h_bohr, int want_grad,
                             double *coord_update_ang, double *freq_cm,
-                            double *disp, double **charge_store, int *n_last) {
+                            double *disp, double **charge_store, int *n_last,
+                            int *state_natom) {
   MopacCResult r;
   struct mopac_system sys;
   struct mopac_properties prop;
+  int n3;
+  int i;
+  int fresh_restart = 0;
+  char msg[512];
 
   memset(&r, 0, sizeof(r));
   memset(&sys, 0, sizeof(sys));
   memset(&prop, 0, sizeof(prop));
 
   if (n_atoms <= 0 || positions_ang == NULL || atomic_numbers == NULL) {
-    set_error("mopacc: empty geometry");
-    snprintf(r.message, sizeof(r.message), "%s", g_last_error);
-    return r;
+    return bail("mopacc: empty geometry");
   }
+  if (n_atoms > INT_MAX / 3 ||
+      (size_t)n_atoms > ((size_t)-1) / (3u * sizeof(double))) {
+    return bail("mopacc: n_atoms is too large");
+  }
+  n3 = n_atoms * 3;
   if (want_grad && grad_h_bohr == NULL) {
-    set_error("mopacc: gradient buffer is NULL");
-    snprintf(r.message, sizeof(r.message), "%s", g_last_error);
-    return r;
+    return bail("mopacc: gradient buffer is NULL");
+  }
+  if (disp != NULL &&
+      (size_t)n3 > (((size_t)-1) / sizeof(double)) / (size_t)n3) {
+    return bail("mopacc: displacement matrix size overflows");
+  }
+  if (!reals_ok(positions_ang, n3)) {
+    return bail("mopacc: non-finite coordinates");
+  }
+  for (i = 0; i < n_atoms; ++i) {
+    if (atomic_numbers[i] < 0 || atomic_numbers[i] > 118) {
+      return bail("mopacc: atomic number out of range");
+    }
   }
   if (cell && cell->nlattice > 0 && p->epsilon != 1.0) {
-    set_error("mopacc: COSMO epsilon must be 1 when a cell is set");
-    snprintf(r.message, sizeof(r.message), "%s", g_last_error);
-    return r;
+    return bail("mopacc: COSMO epsilon must be 1 when a cell is set");
   }
 
   sys.natom = n_atoms;
@@ -226,6 +411,15 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   sys.lattice = (sys.nlattice > 0) ? (double *)cell->lattice : NULL;
   sys.tolerance = p->tolerance;
   sys.max_time = p->max_time;
+
+  if (state_natom != NULL && *state_natom != n_atoms) {
+    if (*state_natom != 0) {
+      clear_restart(st, zst);
+      drop_charges(charge_store, n_last);
+    }
+    *state_natom = n_atoms;
+    fresh_restart = 1;
+  }
 
   if (p->solver == MOPACC_SOLVER_MOZYME) {
     if (op == MOPACC_OP_RELAX) {
@@ -244,17 +438,36 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   }
 
   if (prop.nerror > 0) {
-    copy_errors(&prop, r.message, sizeof(r.message));
-    set_error(r.message);
-    destroy_mopac_properties(&prop);
-    return r;
+    copy_errors(&prop, msg, sizeof(msg));
+    return fail_ran(&prop, msg, st, zst, state_natom, fresh_restart,
+                    charge_store, n_last);
   }
   if (want_grad && prop.coord_deriv == NULL) {
-    snprintf(r.message, sizeof(r.message),
-             "mopacc: OpenMOPAC returned no coord_deriv");
-    set_error(r.message);
-    destroy_mopac_properties(&prop);
-    return r;
+    return fail_ran(&prop, "mopacc: OpenMOPAC returned no coord_deriv", st, zst,
+                    state_natom, fresh_restart, charge_store, n_last);
+  }
+  if (coord_update_ang != NULL && prop.coord_update == NULL) {
+    return fail_ran(&prop, "mopacc: OpenMOPAC returned no coord_update", st, zst,
+                    state_natom, fresh_restart, charge_store, n_last);
+  }
+  if (freq_cm != NULL && prop.freq == NULL) {
+    return fail_ran(&prop, "mopacc: OpenMOPAC returned no frequencies", st, zst,
+                    state_natom, fresh_restart, charge_store, n_last);
+  }
+  if (disp != NULL && prop.disp == NULL) {
+    return fail_ran(&prop, "mopacc: OpenMOPAC returned no displacements", st,
+                    zst, state_natom, fresh_restart, charge_store, n_last);
+  }
+  if (!real_ok(prop.heat) ||
+      (want_grad && !reals_ok(prop.coord_deriv, n3)) ||
+      (coord_update_ang != NULL && !reals_ok(prop.coord_update, n3)) ||
+      (freq_cm != NULL && !reals_ok(prop.freq, n3))) {
+    return fail_ran(&prop, "mopacc: non-finite MOPAC result", st, zst,
+                    state_natom, fresh_restart, charge_store, n_last);
+  }
+  if (store_charges(n_atoms, prop.charge, charge_store, n_last) != 0) {
+    return fail_ran(&prop, "mopacc: out of memory storing charges", st, zst,
+                    state_natom, fresh_restart, charge_store, n_last);
   }
 
   r.ok = 1;
@@ -262,16 +475,21 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   set_error("");
   fill_result_props(&r, &prop, n_atoms, grad_h_bohr, want_grad,
                     coord_update_ang, freq_cm, disp);
-  store_charges(n_atoms, prop.charge, charge_store, n_last);
   destroy_mopac_properties(&prop);
   return r;
 }
 
 int mopacc_set_params(const void *params, size_t params_size_bytes) {
-  if (parse_params(params, params_size_bytes, &g_params) != 0) {
+  MopacCParams next;
+  if (parse_params(params, params_size_bytes, &next) != 0) {
     return -1;
   }
+  if (!g_params_set || memcmp(&g_params, &next, sizeof(next)) != 0) {
+    drop_charges(&g_charges, &g_n_last);
+  }
+  g_params = next;
   g_params_set = 1;
+  set_error("");
   return 0;
 }
 
@@ -294,7 +512,7 @@ MopacCResult mopacc_energy_gradient(int n_atoms, const double *positions_ang,
   }
   r = run_job(&p, &g_cell, n_atoms, positions_ang, atomic_numbers, &st, &zst,
               MOPACC_OP_SCF, grad_h_bohr, 1, NULL, NULL, NULL, &g_charges,
-              &g_n_last);
+              &g_n_last, NULL);
   destroy_mopac_state(&st);
   destroy_mozyme_state(&zst);
   return r;
@@ -316,7 +534,8 @@ MopacCResult mopacc_energy(int n_atoms, const double *positions_ang,
     return r;
   }
   r = run_job(&p, &g_cell, n_atoms, positions_ang, atomic_numbers, &st, &zst,
-              MOPACC_OP_SCF, NULL, 0, NULL, NULL, NULL, &g_charges, &g_n_last);
+              MOPACC_OP_SCF, NULL, 0, NULL, NULL, NULL, &g_charges, &g_n_last,
+              NULL);
   destroy_mopac_state(&st);
   destroy_mozyme_state(&zst);
   return r;
@@ -326,14 +545,23 @@ MopacCResult mopacc_energy_forces(int n_atoms, const double *positions_ang,
                                   const int *atomic_numbers, const void *params,
                                   size_t params_size_bytes,
                                   double *forces_h_bohr) {
-  MopacCResult r = mopacc_energy_gradient(n_atoms, positions_ang,
-                                          atomic_numbers, params,
-                                          params_size_bytes, forces_h_bohr);
-  if (r.ok && forces_h_bohr != NULL) {
-    int i;
-    for (i = 0; i < n_atoms * 3; ++i) {
-      forces_h_bohr[i] = -forces_h_bohr[i];
-    }
+  int i;
+  int n3;
+  MopacCResult r = mopacc_energy_gradient(n_atoms, positions_ang, atomic_numbers,
+                                          params, params_size_bytes,
+                                          forces_h_bohr);
+  if (!(r.ok && forces_h_bohr != NULL)) {
+    return r;
+  }
+  if (n_atoms > INT_MAX / 3) {
+    r.ok = 0;
+    set_error("mopacc: n_atoms is too large");
+    snprintf(r.message, sizeof(r.message), "%s", g_last_error);
+    return r;
+  }
+  n3 = n_atoms * 3;
+  for (i = 0; i < n3; ++i) {
+    forces_h_bohr[i] = -forces_h_bohr[i];
   }
   return r;
 }
@@ -351,6 +579,8 @@ MopacCSession *mopacc_session_create(const void *params,
   }
   s->state.mpack = 0;
   s->zstate.numat = 0;
+  s->state_natom = 0;
+  set_error("");
   return s;
 }
 
@@ -358,53 +588,83 @@ void mopacc_session_destroy(MopacCSession *session) {
   if (session == NULL) {
     return;
   }
-  destroy_mopac_state(&session->state);
-  destroy_mozyme_state(&session->zstate);
-  free(session->charges);
+  clear_session_state(session);
   free(session);
 }
 
 int mopacc_session_set_params(MopacCSession *session, const void *params,
                               size_t params_size_bytes) {
+  MopacCParams next;
   if (session == NULL) {
     set_error("mopacc_session_set_params: null session");
     return -1;
   }
-  return parse_params(params, params_size_bytes, &session->params);
+  if (parse_params(params, params_size_bytes, &next) != 0) {
+    return -1;
+  }
+  if (memcmp(&session->params, &next, sizeof(next)) != 0) {
+    clear_session_state(session);
+  }
+  session->params = next;
+  set_error("");
+  return 0;
+}
+
+static MopacCResult session_run(MopacCSession *session, enum MopacOp op,
+                                int n_atoms, const double *positions_ang,
+                                const int *atomic_numbers, double *grad_h_bohr,
+                                int want_grad, double *coord_update_ang,
+                                double *freq_cm, double *disp) {
+  if (session == NULL) {
+    return bail("mopacc: null session");
+  }
+  return run_job(&session->params, &session->cell, n_atoms, positions_ang,
+                 atomic_numbers, &session->state, &session->zstate, op,
+                 grad_h_bohr, want_grad, coord_update_ang, freq_cm, disp,
+                 &session->charges, &session->n_last, &session->state_natom);
 }
 
 MopacCResult mopacc_session_energy_gradient(MopacCSession *session, int n_atoms,
                                             const double *positions_ang,
                                             const int *atomic_numbers,
                                             double *grad_h_bohr) {
-  MopacCResult r;
-  if (session == NULL) {
-    memset(&r, 0, sizeof(r));
-    snprintf(r.message, sizeof(r.message), "mopacc: null session");
-    set_error(r.message);
-    return r;
-  }
-  return run_job(&session->params, &session->cell, n_atoms, positions_ang,
-                 atomic_numbers, &session->state, &session->zstate,
-                 MOPACC_OP_SCF, grad_h_bohr, 1, NULL, NULL, NULL,
-                 &session->charges, &session->n_last);
+  return session_run(session, MOPACC_OP_SCF, n_atoms, positions_ang,
+                     atomic_numbers, grad_h_bohr, 1, NULL, NULL, NULL);
 }
 
 int mopacc_set_cell(const double *lattice_ang, int nlattice, int nlattice_move,
                     double pressure_gpa) {
-  return parse_cell(lattice_ang, nlattice, nlattice_move, pressure_gpa,
-                    &g_cell);
+  struct MopacCCell next;
+  if (parse_cell(lattice_ang, nlattice, nlattice_move, pressure_gpa, &next) !=
+      0) {
+    return -1;
+  }
+  if (memcmp(&g_cell, &next, sizeof(next)) != 0) {
+    drop_charges(&g_charges, &g_n_last);
+  }
+  g_cell = next;
+  set_error("");
+  return 0;
 }
 
 int mopacc_session_set_cell(MopacCSession *session, const double *lattice_ang,
                             int nlattice, int nlattice_move,
                             double pressure_gpa) {
+  struct MopacCCell next;
   if (session == NULL) {
     set_error("mopacc_session_set_cell: null session");
     return -1;
   }
-  return parse_cell(lattice_ang, nlattice, nlattice_move, pressure_gpa,
-                    &session->cell);
+  if (parse_cell(lattice_ang, nlattice, nlattice_move, pressure_gpa, &next) !=
+      0) {
+    return -1;
+  }
+  if (memcmp(&session->cell, &next, sizeof(next)) != 0) {
+    clear_session_state(session);
+  }
+  session->cell = next;
+  set_error("");
+  return 0;
 }
 
 static MopacCResult oneshot(enum MopacOp op, int n_atoms,
@@ -425,9 +685,9 @@ static MopacCResult oneshot(enum MopacOp op, int n_atoms,
     snprintf(r.message, sizeof(r.message), "%s", g_last_error);
     return r;
   }
-  r = run_job(&p, &g_cell, n_atoms, positions_ang, atomic_numbers, &st, &zst,
-              op, grad_h_bohr, want_grad, coord_update_ang, freq_cm, disp,
-              &g_charges, &g_n_last);
+  r = run_job(&p, &g_cell, n_atoms, positions_ang, atomic_numbers, &st, &zst, op,
+              grad_h_bohr, want_grad, coord_update_ang, freq_cm, disp,
+              &g_charges, &g_n_last, NULL);
   destroy_mopac_state(&st);
   destroy_mozyme_state(&zst);
   return r;
@@ -437,8 +697,8 @@ MopacCResult mopacc_relax(int n_atoms, const double *positions_ang,
                           const int *atomic_numbers, const void *params,
                           size_t params_size_bytes, double *coord_update_ang,
                           double *grad_h_bohr) {
-  return oneshot(MOPACC_OP_RELAX, n_atoms, positions_ang, atomic_numbers,
-                 params, params_size_bytes, grad_h_bohr, grad_h_bohr != NULL,
+  return oneshot(MOPACC_OP_RELAX, n_atoms, positions_ang, atomic_numbers, params,
+                 params_size_bytes, grad_h_bohr, grad_h_bohr != NULL,
                  coord_update_ang, NULL, NULL);
 }
 
@@ -446,8 +706,8 @@ MopacCResult mopacc_vibe(int n_atoms, const double *positions_ang,
                          const int *atomic_numbers, const void *params,
                          size_t params_size_bytes, double *freq_cm,
                          double *disp) {
-  return oneshot(MOPACC_OP_VIBE, n_atoms, positions_ang, atomic_numbers,
-                 params, params_size_bytes, NULL, 0, NULL, freq_cm, disp);
+  return oneshot(MOPACC_OP_VIBE, n_atoms, positions_ang, atomic_numbers, params,
+                 params_size_bytes, NULL, 0, NULL, freq_cm, disp);
 }
 
 MopacCResult mopacc_session_relax(MopacCSession *session, int n_atoms,
@@ -455,35 +715,17 @@ MopacCResult mopacc_session_relax(MopacCSession *session, int n_atoms,
                                   const int *atomic_numbers,
                                   double *coord_update_ang,
                                   double *grad_h_bohr) {
-  MopacCResult r;
-  if (session == NULL) {
-    memset(&r, 0, sizeof(r));
-    snprintf(r.message, sizeof(r.message), "mopacc: null session");
-    set_error(r.message);
-    return r;
-  }
-  return run_job(&session->params, &session->cell, n_atoms, positions_ang,
-                 atomic_numbers, &session->state, &session->zstate,
-                 MOPACC_OP_RELAX, grad_h_bohr, grad_h_bohr != NULL,
-                 coord_update_ang, NULL, NULL, &session->charges,
-                 &session->n_last);
+  return session_run(session, MOPACC_OP_RELAX, n_atoms, positions_ang,
+                     atomic_numbers, grad_h_bohr, grad_h_bohr != NULL,
+                     coord_update_ang, NULL, NULL);
 }
 
 MopacCResult mopacc_session_vibe(MopacCSession *session, int n_atoms,
                                  const double *positions_ang,
                                  const int *atomic_numbers, double *freq_cm,
                                  double *disp) {
-  MopacCResult r;
-  if (session == NULL) {
-    memset(&r, 0, sizeof(r));
-    snprintf(r.message, sizeof(r.message), "mopacc: null session");
-    set_error(r.message);
-    return r;
-  }
-  return run_job(&session->params, &session->cell, n_atoms, positions_ang,
-                 atomic_numbers, &session->state, &session->zstate,
-                 MOPACC_OP_VIBE, NULL, 0, NULL, freq_cm, disp,
-                 &session->charges, &session->n_last);
+  return session_run(session, MOPACC_OP_VIBE, n_atoms, positions_ang,
+                     atomic_numbers, NULL, 0, NULL, freq_cm, disp);
 }
 
 static int copy_charges(int n_atoms, int n_last, const double *src,
@@ -518,8 +760,8 @@ int mopacc_available(void) { return 1; }
 const char *mopacc_last_error(void) { return g_last_error; }
 void mopacc_finalize(void) {
   g_params_set = 0;
+  memset(&g_params, 0, sizeof(g_params));
   memset(&g_cell, 0, sizeof(g_cell));
-  free(g_charges);
-  g_charges = NULL;
-  g_n_last = 0;
+  drop_charges(&g_charges, &g_n_last);
+  set_error("");
 }

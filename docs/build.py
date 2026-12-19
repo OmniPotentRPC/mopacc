@@ -29,7 +29,7 @@ ROOT = DOCS.parent
 def _project_version() -> str:
     meson = (ROOT / "meson.build").read_text(encoding="utf-8")
     match = re.search(r"version:\s*'([^']+)'", meson)
-    return match.group(1) if match else "0.1.0"
+    return match.group(1) if match else "0.2.1"
 
 
 def _build_llms_full() -> str:
