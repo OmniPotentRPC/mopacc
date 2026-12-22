@@ -751,7 +751,7 @@ int mopacc_session_charges(const MopacCSession *session, int n_atoms,
   return copy_charges(n_atoms, session->n_last, session->charges, charges);
 }
 
-const char *mopacc_version(void) { return MOPACC_VERSION_STRING; }
+const char *mopacc_version(void) { return "mopacc/" MOPACC_VERSION_STRING; }
 int mopacc_c_abi_version(void) { return RGPOT_MOPACC_C_ABI_VERSION; }
 int mopacc_abi_version(void) { return MOPACC_ABI_VERSION; }
 size_t mopacc_result_size(void) { return sizeof(MopacCResult); }

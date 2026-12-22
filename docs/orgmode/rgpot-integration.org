@@ -124,10 +124,23 @@ incompatible.
 
 * Stub vs real embed
 
-| Configure | =mopacc_available()= | Backend |
-|-----------+----------------------+---------|
-| default / =-Dwith_mopac=false= | =0= | =src/mopacc_stub.c= |
-| =-Dwith_mopac=true -Dmopac_root=...= | =1= | =src/mopacc.c= + OpenMOPAC =mopac_scf= |
+| Configure | =mopacc_available()= | =mopacc_version()= | Backend |
+|-----------+----------------------+--------------------+---------|
+| default / =-Dwith_mopac=false= | =0= | =mopacc-stub/X.Y.Z= | =src/mopacc_stub.c= |
+| =-Dwith_mopac=true -Dmopac_root=...= | =1= | =mopacc/X.Y.Z= | =src/mopacc.c= + OpenMOPAC =mopac_scf= |
+
+The stub is the fallback for a machine without OpenMOPAC: the same symbols
+and struct layouts, no engine. It returns
+
+- =ok = 0= and "OpenMOPAC embed not available in mopacc stub" in =message=
+  from every function that returns =MopacCResult=;
+- =-1= from =mopacc_set_params=, =mopacc_set_cell=, =mopacc_last_charges=
+  and their session forms;
+- =NULL= from =mopacc_session_create=.
+
+It writes no output buffer, and =mopacc_last_error()= holds the same reason.
+Test =mopacc_available()= after loading the library and before the first
+compute call.
 
 The installed package smoke =mopacc-installed-pkgconfig-consumer= compiles and
 links the packed-params ABI against the stub install, then runs invalid-input

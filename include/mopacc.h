@@ -24,6 +24,13 @@
  * mopacc_c_abi_version() and compare mopacc_result_size() and
  * mopacc_params_size() with its own sizeof before calling anything that
  * returns MopacCResult.
+ *
+ * A build configured without OpenMOPAC (meson -Dwith_mopac=false, the
+ * default) keeps every symbol, so a caller still links and loads it. It
+ * reports mopacc_available() == 0. Functions returning MopacCResult then
+ * return ok = 0 with the reason in message, functions returning int
+ * return -1, mopacc_session_create() returns NULL, and no output buffer
+ * is written.
  */
 #pragma once
 
@@ -139,6 +146,7 @@ RGPOT_MOPACC_API int mopacc_last_charges(int n_atoms, double *charges);
 RGPOT_MOPACC_API int mopacc_session_charges(const MopacCSession *session,
                                             int n_atoms, double *charges);
 
+/** "mopacc/X.Y.Z", or "mopacc-stub/X.Y.Z" when built without OpenMOPAC. */
 RGPOT_MOPACC_API const char *mopacc_version(void);
 RGPOT_MOPACC_API int mopacc_c_abi_version(void);
 RGPOT_MOPACC_API int mopacc_abi_version(void);
