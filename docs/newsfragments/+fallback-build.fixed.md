@@ -1,0 +1,1 @@
+`mopacc_version()` returns `mopacc/X.Y.Z` from a build with OpenMOPAC and `mopacc-stub/X.Y.Z` from a build without it. Both returned the bare version. The header, README and integration guide state what each function returns without OpenMOPAC, and the `stub_abi` test calls all of them.

@@ -33,11 +33,13 @@ int main(void) {
   printf("ok=%d energy_h=%.10f msg=%s\n", r.ok, r.energy_h, r.message);
   if (!r.ok) {
     fprintf(stderr, "mopacc last_error: %s\n", mopacc_last_error());
+    mopacc_finalize();
     return 1;
   }
   for (i = 0; i < 3; ++i) {
     printf("grad[%d] % .8e % .8e % .8e\n", i, grad[3 * i], grad[3 * i + 1],
            grad[3 * i + 2]);
   }
+  mopacc_finalize();
   return 0;
 }

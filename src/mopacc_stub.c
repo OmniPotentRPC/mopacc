@@ -4,7 +4,7 @@
 #include <string.h>
 
 #ifndef MOPACC_VERSION_STRING
-#define MOPACC_VERSION_STRING "mopacc-stub/0.2.0"
+#define MOPACC_VERSION_STRING "0.2.1"
 #endif
 
 static _Thread_local char g_last_error[512] =
@@ -179,7 +179,9 @@ int mopacc_session_charges(const MopacCSession *session, int n_atoms,
   return -1;
 }
 
-const char *mopacc_version(void) { return MOPACC_VERSION_STRING; }
+const char *mopacc_version(void) {
+  return "mopacc-stub/" MOPACC_VERSION_STRING;
+}
 int mopacc_c_abi_version(void) { return RGPOT_MOPACC_C_ABI_VERSION; }
 int mopacc_abi_version(void) { return MOPACC_ABI_VERSION; }
 size_t mopacc_result_size(void) { return sizeof(MopacCResult); }
