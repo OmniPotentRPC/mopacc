@@ -1,1 +1,0 @@
-Rejected parameter and cell blobs no longer replace a stored value, and a blob that ends inside a field is rejected. Failed jobs drop cached charges. A session drops its OpenMOPAC restart state when the atom count changes or the stored method or cell changes.

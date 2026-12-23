@@ -4,7 +4,7 @@
 #include <string.h>
 
 #ifndef MOPACC_VERSION_STRING
-#define MOPACC_VERSION_STRING "0.2.1"
+#define MOPACC_VERSION_STRING "0.2.2"
 #endif
 
 static _Thread_local char g_last_error[512] =
