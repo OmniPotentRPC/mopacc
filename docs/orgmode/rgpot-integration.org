@@ -101,6 +101,19 @@ atom count, or a successful =mopacc_session_set_params= /
 =mopacc_session_set_cell= that changes the stored value, drops that state.
 The process-global OpenMOPAC API is not thread-safe.
 
+* MOZYME and the atom labels of OpenMOPAC
+
+Up to 23.2.6 the C API of OpenMOPAC leaves its atom labels unset. MOZYME takes
+a =+= or =-= in that memory for a charge on the atom, so a valid molecule can
+fail with "ERROR DETECTED IN SUBROUTINE CHECK" or get a wrong energy. mopacc
+blanks the labels in every call. The conventional solver does not read them.
+
+mopacc replaces OpenMOPAC's setup routine for this, which works on Linux with a
+shared OpenMOPAC built by gfortran. It does not work when the process loaded
+OpenMOPAC before mopacc. The run goes on without it then, and =message= of a
+MOZYME result, "ok" or an error, ends with a note that mopacc could not blank
+the labels. Load mopacc first, or use the conventional solver.
+
 * Units
 
 Geometry stays on the argument list. Results are Hartree / Hartree/Bohr, same

@@ -1,6 +1,7 @@
 #include "mopacc.h"
 
 #include "mopac.h"
+#include "mopacc_labels.h"
 
 #include <float.h>
 #include <limits.h>
@@ -42,6 +43,8 @@ struct MopacCSession {
 enum MopacOp { MOPACC_OP_SCF = 0, MOPACC_OP_RELAX = 1, MOPACC_OP_VIBE = 2 };
 
 static _Thread_local char g_last_error[512] = "";
+/* The next message reports a MOZYME run whose atom labels were not blanked. */
+static _Thread_local int g_labels_unset;
 static MopacCParams g_params;
 static int g_params_set;
 static struct MopacCCell g_cell;
@@ -308,11 +311,21 @@ static void fill_result_props(MopacCResult *r,
   }
 }
 
+static void put_message(MopacCResult *r, const char *msg) {
+  static const char note[] =
+      " (mopacc could not blank OpenMOPAC's atom labels: MOZYME can fail for a "
+      "valid molecule or return a wrong energy)";
+  int room = (int)(sizeof(r->message) - sizeof(note));
+  snprintf(r->message, sizeof(r->message), "%.*s%s", room, msg ? msg : "",
+           g_labels_unset ? note : "");
+  g_labels_unset = 0;
+}
+
 static MopacCResult bail(const char *msg) {
   MopacCResult r;
   memset(&r, 0, sizeof(r));
-  set_error(msg);
-  snprintf(r.message, sizeof(r.message), "%s", msg ? msg : "");
+  put_message(&r, msg);
+  set_error(r.message);
   return r;
 }
 
@@ -555,6 +568,7 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   }
 
   if (p->solver == MOPACC_SOLVER_MOZYME) {
+    (void)mopacc_labels_blanked();
     if (op == MOPACC_OP_RELAX) {
       mozyme_relax(&sys, zst, &prop);
     } else if (op == MOPACC_OP_VIBE) {
@@ -562,6 +576,9 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
     } else {
       mozyme_scf(&sys, zst, &prop);
     }
+    /* OpenMOPAC refuses frequencies of a moving cell before its setup. */
+    g_labels_unset = !mopacc_labels_blanked() &&
+                     !(op == MOPACC_OP_VIBE && sys.nlattice_move > 0);
   } else if (op == MOPACC_OP_RELAX) {
     mopac_relax(&sys, st, &prop);
   } else if (op == MOPACC_OP_VIBE) {
@@ -604,7 +621,8 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   }
 
   r.ok = 1;
-  copy_errors(&prop, r.message, sizeof(r.message));
+  copy_errors(&prop, msg, sizeof(msg));
+  put_message(&r, msg);
   set_error("");
   fill_result_props(&r, &prop, n_atoms, grad_h_bohr, want_grad,
                     coord_update_ang, freq_cm, disp);

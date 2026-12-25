@@ -68,10 +68,55 @@ if has_mopac
   )
 endif
 
+mopac_lib_so = ''
+foreach dir : ['lib', 'lib64']
+  if has_mopac and mopac_lib_so == '' and fs.exists(mopac_root / dir / 'libmopac.so')
+    mopac_lib_so = mopac_root / dir / 'libmopac.so'
+  endif
+endforeach
+
+lib_c_args = common_c_args
 if has_mopac
-  lib_sources = ['src/mopacc.c']
+  lib_sources = ['src/mopacc.c', 'src/mopacc_labels.c']
   lib_inc = [inc, mopac_inc]
   lib_deps = [math_dep, mopac_lib]
+  # src/mopacc_labels.c replaces a routine of OpenMOPAC. That needs a shared
+  # libmopac that exports gfortran's names; a static one would lose the routine.
+  wraps_setup = false
+  if (
+    host_machine.system() == 'linux'
+    and get_option('default_library') == 'shared'
+    and meson.can_run_host_binaries()
+  )
+    dl_dep = cc.find_library('dl', required: false)
+    mopac_symbols = cc.run(
+      '''
+      #define _GNU_SOURCE
+      #include <dlfcn.h>
+      #include <mopac.h>
+      int main(void) {
+        char version[64];
+        get_mopac_version(version);
+        return !(dlsym(RTLD_DEFAULT, "setup_mopac_arrays_") &&
+                 dlsym(RTLD_DEFAULT, "__common_arrays_c_MOD_txtatm") &&
+                 dlsym(RTLD_DEFAULT, "__common_arrays_c_MOD_txtatm1"));
+      }
+      ''',
+      name: 'shared OpenMOPAC with gfortran symbols',
+      include_directories: mopac_inc,
+      dependencies: [mopac_lib, dl_dep],
+      args: [
+        '-Wl,-rpath,' + mopac_root / 'lib',
+        '-Wl,-rpath,' + mopac_root / 'lib64',
+      ],
+    )
+    wraps_setup = mopac_symbols.compiled() and mopac_symbols.returncode() == 0
+    if wraps_setup
+      lib_c_args += ['-DMOPACC_WRAP_MOPAC_SETUP']
+      lib_deps += [dl_dep]
+    endif
+  endif
+  summary('labels', wraps_setup ? 'blanked' : 'as OpenMOPAC leaves them', section: 'OpenMOPAC')
 else
   lib_sources = ['src/mopacc_stub.c']
   lib_inc = [inc]
@@ -83,7 +128,7 @@ libmopacc = library(
   lib_sources,
   include_directories: lib_inc,
   dependencies: lib_deps,
-  c_args: common_c_args,
+  c_args: lib_c_args,
   install: true,
   version: meson.project_version(),
   soversion: '2',
@@ -143,6 +188,53 @@ if get_option('with_tests')
     c_args: common_c_args,
   )
   test('spin', test_spin)
+
+  if (
+    has_mopac
+    and host_machine.system() == 'linux'
+    and get_option('default_library') == 'shared'
+    and mopac_lib_so != ''
+  )
+    # glibc fills new memory with the complement of MALLOC_PERTURB_, except for
+    # blocks that it takes from the tcache.
+    no_tcache = 'GLIBC_TUNABLES=glibc.malloc.tcache_count=0'
+    fill_minus = [no_tcache, 'MALLOC_PERTURB_=210']
+    fill_plus = [no_tcache, 'MALLOC_PERTURB_=212']
+    fill_zero = [no_tcache, 'MALLOC_PERTURB_=255']
+
+    test_labels = executable(
+      'test_mopacc_labels',
+      'tests/test_mopacc_labels.c',
+      include_directories: inc,
+      link_with: libmopacc,
+      dependencies: [math_dep],
+      c_args: common_c_args,
+    )
+    test('labels-minus', test_labels, env: fill_minus)
+    test('labels-plus', test_labels, env: fill_plus)
+
+    test_labels_unset = executable(
+      'test_mopacc_labels_unset',
+      'tests/test_mopacc_labels_unset.c',
+      include_directories: inc,
+      dependencies: [cc.find_library('dl', required: false)],
+      c_args: common_c_args,
+    )
+    test(
+      'labels-unset-ok',
+      test_labels_unset,
+      args: [mopac_lib_so, libmopacc.full_path()],
+      depends: libmopacc,
+      env: fill_zero,
+    )
+    test(
+      'labels-unset-fails',
+      test_labels_unset,
+      args: [mopac_lib_so, libmopacc.full_path(), 'fails'],
+      depends: libmopacc,
+      env: fill_minus,
+    )
+  endif
 
   host_hcn = executable(
     'host_hcn_am1',
