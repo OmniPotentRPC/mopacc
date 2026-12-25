@@ -1,52 +1,128 @@
 /* Keeps Pulay's converger of OpenMOPAC from filling the wrong orbitals.
  *
- * Up to 23.2.6 iter.F90 of OpenMOPAC sets its level shift to zero when the SCF
- * has converged. When one more step follows, pulay.F90 mixes the new Fock
- * matrix with older ones that still hold the shift. Its weights cannot see the
- * difference, because a shift does not change the commutator [F,P]. The mixed
- * shift can take empty levels below filled ones, and the SCF then ends in
- * another state with ok = 1. This file takes the place of pulay, calls it, and
- * starts it again without the older matrices when it moved the levels that way.
- * Delete it and its uses once the oldest supported OpenMOPAC starts pulay again
- * itself when the shift changes.
+ * iter.F90 of OpenMOPAC, up to 23.2.6, adds a level shift to the Fock matrix and
+ * changes it during the SCF: from -8 eV to 0, for example. pulay.F90 then mixes
+ * matrices with different shifts. Its weights cannot see that, because a shift
+ * does not change the commutator [F,P]. The mixed shift can take empty levels
+ * below filled ones, and the SCF then ends in another state with ok = 1.
  *
- * It needs the ELF symbol lookup of Linux and gfortran's names. meson.build
- * defines MOPACC_WRAP_MOPAC_PULAY where they are there. */
+ * This file takes the place of fock2 and pulay and calls them. In fock2 it reads
+ * the shift, and it makes pulay start again when the shift is not the one of its
+ * last call. Delete it and its uses once the oldest supported OpenMOPAC does the
+ * same in iter.F90.
+ *
+ * It needs the ELF symbol lookup of Linux and gfortran's names and array layout.
+ * meson.build defines MOPACC_WRAP_MOPAC_PULAY where they are there. */
 #ifdef MOPACC_WRAP_MOPAC_PULAY
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <math.h>
-#include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 
+typedef void (*fock2_fn)(double *f, double *ptot, double *p, double *w,
+                         double *wj, double *wk, int *numat, int *nfirst,
+                         int *nlast, int *mode);
 typedef void (*pulay_fn)(double *f, double *p, int *n, double *fppf,
                          double *fock, double *emat, int *lfock, int *nfock,
                          int *msize, int *start, double *pl);
 
-/* A shift moves the levels by eV while [F,P] is almost zero. In 165,000 steps
- * of 12 systems, real steps that moved them by more than 0.1 eV did so by at
- * most 3.3 times the norm of [F,P], and the wrong ones by 2e8 times. */
-static const double SHIFT_EV = 0.5;
-static const double SHIFT_PER_ERROR = 30.0;
+/* gfortran's descriptor of an array with one dimension, since GCC 8. */
+struct real_array {
+  double *base;
+  size_t offset;
+  size_t elem_len;
+  int version;
+  signed char rank;
+  signed char type;
+  signed short attribute;
+  ptrdiff_t span;
+  ptrdiff_t stride;
+  ptrdiff_t lower;
+  ptrdiff_t upper;
+};
 
-/* The part of after - before that a level shift explains: s * (P - 1). */
-static double level_shift(const double *before, const double *after,
-                          const double *p, int n) {
+enum { GFORTRAN_REAL = 3, WHOLE_SYSTEM = 2 };
+
+/* The alpha and the beta density, or the one of a closed shell. */
+static _Thread_local struct {
+  const double *p;
+  double shift; /* in the newest Fock matrix */
+  double mixed; /* in the matrices that pulay holds */
+} g_spin[2];
+
+/* A process can hold two OpenMOPAC libraries: use the one that calls. */
+static void *routine_of(void *caller, const char *name, void *own) {
+  Dl_info info;
+  void *lib = NULL;
+  void *found = NULL;
+  if (dladdr(caller, &info) != 0) {
+    lib = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
+  }
+  if (lib != NULL) {
+    found = dlsym(lib, name);
+    dlclose(lib);
+  }
+  return found == NULL || found == own ? dlsym(RTLD_NEXT, name) : found;
+}
+
+/* Before fock2 adds the electrons, f is h + shift * (p - 1). */
+static void read_shift(void *caller, const double *f, const double *p,
+                       int numat, const int *nlast) {
+  const struct real_array *h =
+      routine_of(caller, "__common_arrays_c_MOD_h", NULL);
   double dq = 0.0;
   double qq = 0.0;
-  int i;
-  int j;
-  int k = 0;
-  for (i = 0; i < n; ++i) {
+  ptrdiff_t k = 0;
+  ptrdiff_t orbitals = 0;
+  ptrdiff_t i;
+  ptrdiff_t j;
+  int spin = g_spin[0].p == p ? 0 : 1;
+  for (i = 0; i < numat; ++i) {
+    orbitals = nlast[i] > orbitals ? nlast[i] : orbitals;
+  }
+  if (h == NULL || h->base == NULL || h->rank != 1 ||
+      h->type != GFORTRAN_REAL || h->elem_len != sizeof(double) ||
+      h->stride != 1 || h->lower != 1 ||
+      h->upper < orbitals * (orbitals + 1) / 2) {
+    return;
+  }
+  /* The arrays can be longer than the triangle of the orbitals. */
+  for (i = 0; i < orbitals; ++i) {
     for (j = 0; j <= i; ++j, ++k) {
-      double weight = i == j ? 1.0 : 2.0;
       double q = i == j ? p[k] - 1.0 : p[k];
-      dq += weight * (after[k] - before[k]) * q;
-      qq += weight * q * q;
+      dq += (f[k] - h->base[k]) * q;
+      qq += q * q;
     }
   }
-  return qq > 0.0 ? dq / qq : 0.0;
+  if (g_spin[spin].p != p) {
+    g_spin[0] = g_spin[1];
+    spin = 1;
+    g_spin[1].p = p;
+    g_spin[1].mixed = 0.0;
+  }
+  g_spin[spin].shift = qq > 0.0 ? dq / qq : 0.0;
+}
+
+void fock2_(double *f, double *ptot, double *p, double *w, double *wj,
+            double *wk, int *numat, int *nfirst, int *nlast, int *mode);
+
+void fock2_(double *f, double *ptot, double *p, double *w, double *wj,
+            double *wk, int *numat, int *nfirst, int *nlast, int *mode) {
+  /* The derivatives call this for every pair of atoms: look it up once. */
+  static _Thread_local void *known_caller;
+  static _Thread_local fock2_fn fock2;
+  void *caller = __builtin_return_address(0);
+  if (*mode == WHOLE_SYSTEM && *numat > 0) {
+    read_shift(caller, f, p, *numat, nlast);
+  }
+  if (caller != known_caller) {
+    void *found = routine_of(caller, "fock2_", (void *)(size_t)fock2_);
+    memcpy(&fock2, &found, sizeof(fock2));
+    known_caller = caller;
+  }
+  fock2(f, ptot, p, w, wj, wk, numat, nfirst, nlast, mode);
 }
 
 void pulay_(double *f, double *p, int *n, double *fppf, double *fock,
@@ -56,43 +132,20 @@ void pulay_(double *f, double *p, int *n, double *fppf, double *fock,
 void pulay_(double *f, double *p, int *n, double *fppf, double *fock,
             double *emat, int *lfock, int *nfock, int *msize, int *start,
             double *pl) {
-  /* A process can hold two OpenMOPAC libraries: use the one that calls. */
-  Dl_info caller;
-  void *lib = NULL;
-  void *found = NULL;
+  void *found = routine_of(__builtin_return_address(0), "pulay_",
+                           (void *)(size_t)pulay_);
   pulay_fn pulay;
-  size_t size = (size_t)*n * ((size_t)*n + 1) / 2;
-  double *before = NULL;
-
-  if (dladdr(__builtin_return_address(0), &caller) != 0) {
-    lib = dlopen(caller.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
-  }
-  if (lib != NULL) {
-    found = dlsym(lib, "pulay_");
-    dlclose(lib);
-  }
+  int spin;
   memcpy(&pulay, &found, sizeof(pulay));
-  if (pulay == NULL || pulay == pulay_) {
-    found = dlsym(RTLD_NEXT, "pulay_");
-    memcpy(&pulay, &found, sizeof(pulay));
-  }
-
-  if (!*start) {
-    before = malloc(size * sizeof(*before));
-  }
-  if (before != NULL) {
-    memcpy(before, f, size * sizeof(*before));
+  for (spin = 0; spin < 2; ++spin) {
+    if (g_spin[spin].p == p) {
+      if (fabs(g_spin[spin].shift - g_spin[spin].mixed) > 1.0e-6) {
+        *start = 1;
+      }
+      g_spin[spin].mixed = g_spin[spin].shift;
+    }
   }
   pulay(f, p, n, fppf, fock, emat, lfock, nfock, msize, start, pl);
-  if (before != NULL) {
-    double shift = fabs(level_shift(before, f, p, *n));
-    if (shift > SHIFT_EV && shift > SHIFT_PER_ERROR * sqrt(*pl * (double)size)) {
-      memcpy(f, before, size * sizeof(*before));
-      *start = 1;
-      pulay(f, p, n, fppf, fock, emat, lfock, nfock, msize, start, pl);
-    }
-    free(before);
-  }
 }
 
 #else

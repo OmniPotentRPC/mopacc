@@ -85,7 +85,7 @@ if has_mopac
   # the routine.
   wraps = {
     'SETUP': '"setup_mopac_arrays_","__common_arrays_c_MOD_txtatm","__common_arrays_c_MOD_txtatm1"',
-    'PULAY': '"pulay_"',
+    'PULAY': '"pulay_","fock2_","__common_arrays_c_MOD_h"',
   }
   wrapped = []
   if (

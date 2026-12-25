@@ -1,9 +1,10 @@
-/* The SCF of OpenMOPAC, up to 23.2.6, can end in another state when it switches
-   its level shift off and then needs one more step. The last bits of the
-   coordinates decide that, so this counts wrong energies over geometries that
-   lie within 0.001 angstrom. Without the guard in src/mopacc_pulay.c, about 50
-   of the 1000 energies of CH3O+ and 8 of the 300 of the chain are too high, by
-   105 and 221 kcal/mol. */
+/* The SCF of OpenMOPAC, up to 23.2.6, can end in another state when it changes
+   its level shift while Pulay's converger runs. For HCOH that happens in the
+   middle of the SCF at every tolerance, and all steps are 106 kcal/mol too high
+   without the guard in src/mopacc_pulay.c. For the other two it happens at the
+   end and the last bits of the coordinates decide it, so this counts wrong
+   energies over many small steps: about 50 of 1000 for CH3O+ and 8 of 300 for the
+   chain, by 105 and 221 kcal/mol. */
 #include "mopacc.h"
 
 #include <math.h>
@@ -24,6 +25,11 @@ struct system {
 };
 
 static const struct system SYSTEMS[] = {
+    {"HCOH", 4, 0, 0, 20, 1.0e-6, 1.0, {6, 8, 1, 1},
+     {-0.023, 0.007, 0.032, 1.315, 0.071, 0.058, -0.390, 1.040, -0.008, 1.655,
+      -0.911, 0.001},
+     {0.0},
+     0.0311},
     {"CH3O+", 5, 1, 0, 1000, 1.0e-6, 1.0e-5, {6, 8, 1, 1, 1},
      {0.0558, 0.0, 0.0067, 0.0215, 0.0002, 1.2355, -0.8725, 0.0, -0.6196,
       1.0703, 0.5404, -0.5430, 1.0728, -0.5407, -0.5429},
@@ -76,6 +82,6 @@ int main(void) {
   return failures != 0;
 #else
   puts("no guard in this build");
-  return SYSTEMS[0].n != 5;
+  return SYSTEMS[0].n == 0;
 #endif
 }
