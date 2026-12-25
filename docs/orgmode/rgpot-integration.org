@@ -114,6 +114,27 @@ OpenMOPAC before mopacc. The run goes on without it then, and =message= of a
 MOZYME result, "ok" or an error, ends with a note that mopacc could not blank
 the labels. Load mopacc first, or use the conventional solver.
 
+* Conventional SCF and the level shift of OpenMOPAC
+
+Up to 23.2.6 the conventional SCF of OpenMOPAC can end in a higher electronic
+state and report success. It raises the empty levels while it runs and switches
+that shift off at the end. When one more step follows, Pulay's converger mixes
+Fock matrices with and without the shift, and empty levels can fall below filled
+ones. Rounding decides whether that step follows, so a change of 1e-14 angstrom
+can bring the error or remove it. It is rare: with AM1, 33 of 223,928 energies of
+CH3O+ at =tolerance = 1e-5= were 4.5 eV too high. A tighter =tolerance= does not
+prevent it: a chain of (CH)2 cells has it at =1e-6=.
+
+mopacc replaces =pulay= for this. It calls the routine of OpenMOPAC, and when the
+mixed matrix has moved the empty levels although the SCF has almost converged, it
+starts the converger again from the newest matrix. All other steps stay as they
+are. This covers energies, gradients, relaxation, frequencies and sessions.
+
+The same limits as for the labels apply: Linux, a shared OpenMOPAC built by
+gfortran, and mopacc loaded before OpenMOPAC. =meson setup= prints
+=pulay: guarded= when the first two hold. Elsewhere the SCF runs as in OpenMOPAC,
+and =message= does not say so.
+
 * Units
 
 Geometry stays on the argument list. Results are Hartree / Hartree/Bohr, same

@@ -77,46 +77,60 @@ endforeach
 
 lib_c_args = common_c_args
 if has_mopac
-  lib_sources = ['src/mopacc.c', 'src/mopacc_labels.c']
+  lib_sources = ['src/mopacc.c', 'src/mopacc_labels.c', 'src/mopacc_pulay.c']
   lib_inc = [inc, mopac_inc]
   lib_deps = [math_dep, mopac_lib]
-  # src/mopacc_labels.c replaces a routine of OpenMOPAC. That needs a shared
-  # libmopac that exports gfortran's names; a static one would lose the routine.
-  wraps_setup = false
+  # src/mopacc_labels.c and src/mopacc_pulay.c replace routines of OpenMOPAC. That
+  # needs a shared libmopac that exports gfortran's names; a static one would lose
+  # the routine.
+  wraps = {
+    'SETUP': '"setup_mopac_arrays_","__common_arrays_c_MOD_txtatm","__common_arrays_c_MOD_txtatm1"',
+    'PULAY': '"pulay_"',
+  }
+  wrapped = []
   if (
     host_machine.system() == 'linux'
     and get_option('default_library') == 'shared'
     and meson.can_run_host_binaries()
   )
     dl_dep = cc.find_library('dl', required: false)
-    mopac_symbols = cc.run(
-      '''
-      #define _GNU_SOURCE
-      #include <dlfcn.h>
-      #include <mopac.h>
-      int main(void) {
-        char version[64];
-        get_mopac_version(version);
-        return !(dlsym(RTLD_DEFAULT, "setup_mopac_arrays_") &&
-                 dlsym(RTLD_DEFAULT, "__common_arrays_c_MOD_txtatm") &&
-                 dlsym(RTLD_DEFAULT, "__common_arrays_c_MOD_txtatm1"));
-      }
-      ''',
-      name: 'shared OpenMOPAC with gfortran symbols',
-      include_directories: mopac_inc,
-      dependencies: [mopac_lib, dl_dep],
-      args: [
-        '-Wl,-rpath,' + mopac_root / 'lib',
-        '-Wl,-rpath,' + mopac_root / 'lib64',
-      ],
-    )
-    wraps_setup = mopac_symbols.compiled() and mopac_symbols.returncode() == 0
-    if wraps_setup
-      lib_c_args += ['-DMOPACC_WRAP_MOPAC_SETUP']
+    foreach name, symbols : wraps
+      mopac_symbols = cc.run(
+        '''
+        #define _GNU_SOURCE
+        #include <dlfcn.h>
+        #include <mopac.h>
+        int main(void) {
+          static const char *names[] = {SYMBOLS};
+          char version[64];
+          unsigned i;
+          get_mopac_version(version);
+          for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+            if (!dlsym(RTLD_DEFAULT, names[i])) return 1;
+          }
+          return 0;
+        }
+        ''',
+        name: 'shared OpenMOPAC with the gfortran symbols of ' + name,
+        include_directories: mopac_inc,
+        dependencies: [mopac_lib, dl_dep],
+        args: [
+          '-DSYMBOLS=' + symbols,
+          '-Wl,-rpath,' + mopac_root / 'lib',
+          '-Wl,-rpath,' + mopac_root / 'lib64',
+        ],
+      )
+      if mopac_symbols.compiled() and mopac_symbols.returncode() == 0
+        wrapped += [name]
+        lib_c_args += ['-DMOPACC_WRAP_MOPAC_' + name]
+      endif
+    endforeach
+    if wrapped.length() > 0
       lib_deps += [dl_dep]
     endif
   endif
-  summary('labels', wraps_setup ? 'blanked' : 'as OpenMOPAC leaves them', section: 'OpenMOPAC')
+  summary('labels', 'SETUP' in wrapped ? 'blanked' : 'as OpenMOPAC leaves them', section: 'OpenMOPAC')
+  summary('pulay', 'PULAY' in wrapped ? 'guarded' : 'as in OpenMOPAC', section: 'OpenMOPAC')
 else
   lib_sources = ['src/mopacc_stub.c']
   lib_inc = [inc]
@@ -188,6 +202,18 @@ if get_option('with_tests')
     c_args: common_c_args,
   )
   test('spin', test_spin)
+
+  test_state = executable(
+    'test_mopacc_state',
+    'tests/test_mopacc_state.c',
+    include_directories: inc,
+    link_with: libmopacc,
+    dependencies: [math_dep],
+    c_args: common_c_args + (
+      has_mopac and 'PULAY' in wrapped ? ['-DPULAY_IS_GUARDED'] : []
+    ),
+  )
+  test('state', test_state)
 
   if (
     has_mopac
