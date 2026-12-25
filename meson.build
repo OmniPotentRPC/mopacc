@@ -134,6 +134,16 @@ if get_option('with_tests')
   )
   test('session', test_session)
 
+  test_spin = executable(
+    'test_mopacc_spin',
+    'tests/test_mopacc_spin.c',
+    include_directories: inc,
+    link_with: libmopacc,
+    dependencies: [math_dep],
+    c_args: common_c_args,
+  )
+  test('spin', test_spin)
+
   host_hcn = executable(
     'host_hcn_am1',
     'examples/host_hcn_am1.c',

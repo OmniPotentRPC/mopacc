@@ -350,6 +350,133 @@ static MopacCResult fail_ran(struct mopac_properties *prop, const char *msg,
   return fail_props(prop, msg, charge_store, n_last);
 }
 
+/* Valence electrons that each neutral atom brings: ios + iop + iod of
+   OpenMOPAC's parameters_C, and 3 for every lanthanide. The numbers from 99
+   on are OpenMOPAC's sparkles and labels. At and Fr hold -0.5 and +0.5 there,
+   and OpenMOPAC refuses both. */
+static const signed char VALENCE[107] = {
+    1, 2,                                                       /* H */
+    1, 2, 3, 4, 5, 6, 7, 6,                                     /* Li */
+    1, 2, 3, 4, 5, 6, 7, 6,                                     /* Na */
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 6, 7, 6,     /* K */
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 6, 7, 6,     /* Rb */
+    1, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,          /* Cs */
+    4, 5, 6, 7, 8, 9, 10, 11, 2, 3, 4, 5, 6, 0, 6,              /* Hf */
+    0, 1, 3, 4, 2, 2, 2, 2, 2, 2, 2, 1,                         /* Fr */
+    0, 3, -3, 1, 2, 1, -2, -1, 0,                               /* 99 */
+};
+
+/* Orbitals per atom in each model, natorb of OpenMOPAC 23.2 after its setup.
+   0 is a sparkle, or an element without parameters. */
+static const char ORBITALS[MOPACC_MODEL_RM1 + 1][sizeof(VALENCE) + 1] = {
+    /* PM7 */
+    "144444444444999994"
+    "449999999994449494"
+    "449999999994449494"
+    "44900000000000009999999994949000"
+    "000400000001000100000",
+    /* PM6-D3H4 */
+    "144444444444999994"
+    "449999999994449494"
+    "449999999994449494"
+    "44900000000000009999999994444000"
+    "000400000001000100000",
+    /* PM6-ORG */
+    "100004444044009990"
+    "440000099004000490"
+    "000000000000000090"
+    "00000000000000000000000000000000"
+    "000000000000000100000",
+    /* PM6 */
+    "144444444444999994"
+    "449999999994449494"
+    "449999999994449494"
+    "44900000000000009999999994444000"
+    "000400000001000100000",
+    /* AM1 */
+    "144444444444444444"
+    "440000000004444444"
+    "440009000000444444"
+    "44000000000000000000000004444000"
+    "000000000000000900000",
+    /* RM1 */
+    "100004444000004440"
+    "000000000000000040"
+    "000000000000000040"
+    "00999999999999999000000000000000"
+    "000000000000000400000",
+};
+
+static int orbitals_of(int model, int z) {
+  int n = ORBITALS[model][z - 1] - '0';
+  int sparkle = (z >= 57 && z <= 71) || z >= 99;
+  /* An element that a later OpenMOPAC adds must not be refused here. */
+  return n == 0 && !sparkle ? 9 : n;
+}
+
+struct spin_state {
+  long long electrons;
+  long long unpaired;
+  long long majority; /* electrons of the more frequent spin */
+  long long orbitals;
+};
+
+static struct spin_state spin_state_of(const MopacCParams *p, int n_atoms,
+                                       const int *atomic_numbers) {
+  struct spin_state s;
+  int i;
+  s.electrons = -(long long)p->charge;
+  s.orbitals = 0;
+  for (i = 0; i < n_atoms; ++i) {
+    s.electrons += VALENCE[atomic_numbers[i] - 1];
+    s.orbitals += orbitals_of(p->model, atomic_numbers[i]);
+  }
+  s.unpaired = 2LL * p->spin + (s.electrons % 2 != 0);
+  if (s.unpaired < 0) {
+    s.unpaired = -s.unpaired;
+  }
+  s.majority = (s.electrons + s.unpaired) / 2;
+  return s;
+}
+
+/* OpenMOPAC derives the beta count from the spin without a lower bound, reads
+   past its orbitals when one spin has too many electrons, and runs an open
+   shell in MOZYME as a closed one. It can report success for all three. */
+static int spin_refused(const MopacCParams *p, const struct spin_state *s,
+                        char *msg, size_t msg_n) {
+  if (s->electrons < 0) {
+    snprintf(msg, msg_n,
+             "mopacc: the atoms have %lld valence electrons too few for "
+             "charge %d",
+             -s->electrons, p->charge);
+    return 1;
+  }
+  if (s->unpaired > s->electrons) {
+    snprintf(msg, msg_n,
+             "mopacc: the electron count does not allow spin %d: it needs "
+             "%lld unpaired electrons, and charge %d leaves %lld valence "
+             "electrons",
+             p->spin, s->unpaired, p->charge, s->electrons);
+    return 1;
+  }
+  if (p->solver == MOPACC_SOLVER_MOZYME && s->unpaired != 0) {
+    snprintf(msg, msg_n,
+             "mopacc: the MOZYME solver handles closed shells only: charge %d "
+             "and spin %d leave %lld of %lld valence electrons unpaired. Use "
+             "the conventional solver",
+             p->charge, p->spin, s->unpaired, s->electrons);
+    return 1;
+  }
+  if (s->majority > s->orbitals) {
+    snprintf(msg, msg_n,
+             "mopacc: charge %d and spin %d put %lld electrons of one spin "
+             "into the %lld orbitals that the model gives these atoms",
+             p->charge, p->spin, s->majority, s->orbitals);
+    return 1;
+  }
+  return 0;
+}
+
 static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell,
                             int n_atoms, const double *positions_ang,
                             const int *atomic_numbers, struct mopac_state *st,
@@ -364,6 +491,7 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   int n3;
   int i;
   int fresh_restart = 0;
+  struct spin_state spin;
   char msg[512];
 
   memset(&r, 0, sizeof(r));
@@ -389,12 +517,17 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
     return bail("mopacc: non-finite coordinates");
   }
   for (i = 0; i < n_atoms; ++i) {
-    if (atomic_numbers[i] < 0 || atomic_numbers[i] > 118) {
+    if (atomic_numbers[i] < 1 ||
+        atomic_numbers[i] > (int)(sizeof(VALENCE) / sizeof(VALENCE[0]))) {
       return bail("mopacc: atomic number out of range");
     }
   }
   if (cell && cell->nlattice > 0 && p->epsilon != 1.0) {
     return bail("mopacc: COSMO epsilon must be 1 when a cell is set");
+  }
+  spin = spin_state_of(p, n_atoms, atomic_numbers);
+  if (spin_refused(p, &spin, msg, sizeof(msg))) {
+    return bail(msg);
   }
 
   sys.natom = n_atoms;

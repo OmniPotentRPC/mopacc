@@ -67,10 +67,17 @@ extern "C" {
  * stay at those defaults. The 24-byte prefix stops at tolerance. The
  * 32-byte ABI 1 prefix stops before epsilon. A rejected blob leaves
  * previously stored params unchanged.
+ *
+ * spin is not a multiplicity: 0 is a singlet for an even electron count and
+ * a doublet for an odd one, 1 a triplet or quartet, and so on. A negative
+ * value puts the excess into the beta electrons. A compute call returns
+ * ok = 0 when the charge leaves too few valence electrons or orbitals for
+ * the spin, and when MOZYME, which handles closed shells only, gets an odd
+ * electron count or a spin other than 0.
  */
 typedef struct MopacCParams {
   int charge;       /**< net charge */
-  int spin;         /**< OpenMOPAC spin excitations */
+  int spin;         /**< pairs unpaired on top of the lowest spin state */
   int model;        /**< 0 PM7 .. 5 RM1; omitted blob defaults to AM1 */
   double tolerance; /**< GNORM/RELSCF scale; 1.0 is the OpenMOPAC default */
   int max_time;     /**< seconds; 0 uses 3600 */

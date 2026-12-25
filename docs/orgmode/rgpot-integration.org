@@ -45,7 +45,7 @@ field at its default. On LP64 the original prefix is 24 bytes (through
 | Field | Meaning |
 |-------+---------|
 | =charge= | net charge |
-| =spin= | OpenMOPAC spin excitations |
+| =spin= | pairs unpaired on top of the lowest spin state, see below |
 | =model= | 0 PM7 ... 5 RM1; omitted blob defaults to AM1 (=model=4=) |
 | =tolerance= | GNORM/RELSCF scale; =1.0= is the OpenMOPAC default |
 | =max_time= | seconds; =0= uses 3600 |
@@ -53,6 +53,30 @@ field at its default. On LP64 the original prefix is 24 bytes (through
 | =solver= | 0 conventional, 1 MOZYME |
 
 A full blob with =model=0= is PM7. Do not treat a written =0= as AM1.
+
+=spin= is not a multiplicity. OpenMOPAC counts spin excitations:
+
+| =spin= | even electron count | odd electron count |
+|-------+---------------------+--------------------|
+| 0 | singlet | doublet |
+| 1 | triplet | quartet |
+| 2 | quintet | sextet |
+
+A negative value puts the excess into the beta electrons. A caller that has a
+multiplicity =m= passes =(m - 1) / 2=, rounded down, and checks the parity
+itself: =m= is odd for an even electron count and even for an odd one.
+
+The electrons are counted in the valence shells of the model, less =charge=.
+A compute call returns =ok = 0= and the reason in =message= when
+
+- the charge or the spin needs more electrons than there are;
+- one spin gets more electrons than the model has orbitals, for example an
+  oxygen atom with =spin = 2=;
+- the solver is MOZYME, and the electron count is odd or =spin= is not 0.
+  MOZYME handles closed shells only.
+
+OpenMOPAC itself can report success in all three cases. Atomic numbers run from 1
+to 107, the range of its tables.
 
 #+begin_src c
 MopacCParams params = {
