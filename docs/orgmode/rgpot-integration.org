@@ -122,8 +122,8 @@ that shift on the way. Pulay's converger then mixes Fock matrices with different
 shifts, and empty levels can fall below filled ones. This has two forms:
 
 - The shift goes to zero in the middle of the SCF. The geometry decides that, and
-  =tolerance= has no part in it. With AM1, 592 of 40,000 random geometries close
-  to the minimum of trans-HCOH gave the higher state.
+  =tolerance= has no part in it. With AM1, 589 of 40,000 random geometries close
+  to the minimum of trans-HCOH gave the higher state, 4.3 to 5.1 eV up.
 - The shift goes to zero at the end, and rounding asks for one more step. A change
   of 1e-14 angstrom can bring the error or remove it. With AM1, 33 of 223,928
   energies of CH3O+ at =tolerance = 1e-5= were 4.5 eV too high, and a chain of
