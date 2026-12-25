@@ -1,0 +1,5 @@
+[version]
+files = [
+  "src/mopacc.c",
+  "src/mopacc_stub.c",
+]

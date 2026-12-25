@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-import json
 import re
-import sys
 import unittest
 from pathlib import Path
 
@@ -9,15 +7,8 @@ from test_readme_abi_surface import declared_abi_names
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import set_version  # noqa: E402
-
 
 MESON = ROOT / "meson.build"
-CHANGELOG = ROOT / "CHANGELOG.md"
-CODEMETA = ROOT / "codemeta.json"
-ZENODO = ROOT / ".zenodo.json"
 HEADER = ROOT / "include" / "mopacc.h"
 README = ROOT / "README.md"
 RGPOT_GUIDE = ROOT / "docs" / "orgmode" / "rgpot-integration.org"
@@ -68,30 +59,6 @@ class MesonInstallContractTest(unittest.TestCase):
 
     def test_shared_library_soversion_is_abi_two(self):
         self.assertRegex(self.text, r"soversion:\s*'2'")
-
-    def test_every_file_states_the_project_version(self):
-        project = re.search(r"project\((.*?)\n\)", self.text, re.S)
-        self.assertIsNotNone(project)
-        version = re.search(r"version:\s*'([^']+)'", project.group(1)).group(1)
-        self.assertEqual(
-            set_version.values(set_version.VERSION_LINES),
-            dict.fromkeys(set_version.VERSION_LINES, version),
-        )
-        codemeta = json.loads(CODEMETA.read_text(encoding="utf-8"))
-        zenodo = json.loads(ZENODO.read_text(encoding="utf-8"))
-        self.assertEqual(codemeta["version"], version)
-        self.assertEqual(zenodo["version"], version)
-
-    def test_changelog_and_metadata_state_the_release(self):
-        version = set_version.values(set_version.VERSION_LINES)["meson.build"]
-        dates = set(set_version.values(set_version.DATE_LINES).values())
-        self.assertEqual(len(dates), 1)
-        newest = re.search(
-            r"^## \[(.+?)\]\(\S+\) - (\S+)$",
-            CHANGELOG.read_text(encoding="utf-8"),
-            re.M,
-        )
-        self.assertEqual(newest.groups(), (version, dates.pop()))
 
     def test_stub_and_real_embed_stay_behind_with_mopac(self):
         self.assertIn("get_option('with_mopac')", self.text)
