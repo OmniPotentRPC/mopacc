@@ -79,7 +79,9 @@ typedef struct MopacCParams {
   int charge;       /**< net charge */
   int spin;         /**< pairs unpaired on top of the lowest spin state */
   int model;        /**< 0 PM7 .. 5 RM1; omitted blob defaults to AM1 */
-  double tolerance; /**< GNORM/RELSCF scale; 1.0 is the OpenMOPAC default */
+  /** GNORM/RELSCF scale; 1.0 is the OpenMOPAC default. A positive value below
+   * 1e-6 counts as 1e-6. */
+  double tolerance;
   int max_time;     /**< seconds; 0 uses 3600 */
   double epsilon;   /**< COSMO dielectric; 1.0 is vacuum. Must be 1 if cell. */
   int solver;       /**< 0 conventional, 1 MOZYME */

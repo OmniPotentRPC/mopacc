@@ -542,7 +542,9 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   sys.nlattice_move = cell ? cell->nlattice_move : 0;
   sys.pressure = cell ? cell->pressure : 0.0;
   sys.lattice = (sys.nlattice > 0) ? (double *)cell->lattice : NULL;
-  sys.tolerance = p->tolerance;
+  /* OpenMOPAC writes this with six decimals. Below 5e-7 it reads 0, and the SCF
+   * then runs to its limit of 2000 iterations. */
+  sys.tolerance = p->tolerance < 1.0e-6 ? 1.0e-6 : p->tolerance;
   sys.max_time = p->max_time;
 
   if (state_natom != NULL && *state_natom != n_atoms) {

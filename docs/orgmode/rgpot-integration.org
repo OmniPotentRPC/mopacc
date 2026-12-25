@@ -47,7 +47,7 @@ field at its default. On LP64 the original prefix is 24 bytes (through
 | =charge= | net charge |
 | =spin= | pairs unpaired on top of the lowest spin state, see below |
 | =model= | 0 PM7 ... 5 RM1; omitted blob defaults to AM1 (=model=4=) |
-| =tolerance= | GNORM/RELSCF scale; =1.0= is the OpenMOPAC default |
+| =tolerance= | GNORM/RELSCF scale; =1.0= is the OpenMOPAC default, =1e-6= the smallest |
 | =max_time= | seconds; =0= uses 3600 |
 | =epsilon= | COSMO dielectric; =1.0= vacuum. Must be 1 with a cell |
 | =solver= | 0 conventional, 1 MOZYME |

@@ -23,6 +23,7 @@ int main(void) {
       .solver = MOPACC_SOLVER_MOPAC,
   };
   MopacCResult r;
+  MopacCResult tight;
   int i;
 
   if (!mopacc_available()) {
@@ -48,6 +49,17 @@ int main(void) {
       fprintf(stderr, "non-finite gradient[%d]\n", i);
       return 1;
     }
+  }
+
+  /* OpenMOPAC reads a tolerance below 5e-7 as 0 and then runs 2000 iterations. */
+  p.tolerance = 1.0e-6;
+  r = mopacc_energy(3, POS, Z, &p, sizeof(p));
+  p.tolerance = 1.0e-9;
+  tight = mopacc_energy(3, POS, Z, &p, sizeof(p));
+  if (r.ok != 1 || tight.ok != 1 || tight.energy_h != r.energy_h) {
+    fprintf(stderr, "tolerance 1e-9 gives %.17g, 1e-6 gives %.17g\n",
+            tight.energy_h, r.energy_h);
+    return 1;
   }
   mopacc_finalize();
   return 0;
