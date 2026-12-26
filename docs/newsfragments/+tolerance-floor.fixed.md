@@ -1,1 +1,0 @@
-A `tolerance` below 5e-7 no longer costs 2000 SCF iterations. OpenMOPAC, up to 23.2.6, writes the value with six decimals and then reads 0, a limit that no SCF meets. A positive `tolerance` below 1e-6 now counts as 1e-6.
