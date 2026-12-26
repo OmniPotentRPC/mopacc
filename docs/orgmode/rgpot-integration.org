@@ -101,6 +101,44 @@ atom count, or a successful =mopacc_session_set_params= /
 =mopacc_session_set_cell= that changes the stored value, drops that state.
 The process-global OpenMOPAC API is not thread-safe.
 
+* MOZYME and the atom labels of OpenMOPAC
+
+Up to 23.2.6 the C API of OpenMOPAC leaves its atom labels unset. MOZYME takes
+a =+= or =-= in that memory for a charge on the atom, so a valid molecule can
+fail with "ERROR DETECTED IN SUBROUTINE CHECK" or get a wrong energy. mopacc
+blanks the labels in every call. The conventional solver does not read them.
+
+mopacc replaces OpenMOPAC's setup routine for this, which works on Linux with a
+shared OpenMOPAC built by gfortran. It does not work when the process loaded
+OpenMOPAC before mopacc. The run goes on without it then, and =message= of a
+MOZYME result, "ok" or an error, ends with a note that mopacc could not blank
+the labels. Load mopacc first, or use the conventional solver.
+
+* Conventional SCF and the level shift of OpenMOPAC
+
+Up to 23.2.6 the conventional SCF of OpenMOPAC can end in a higher electronic
+state and report success. It raises the empty levels while it runs and changes
+that shift on the way. Pulay's converger then mixes Fock matrices with different
+shifts, and empty levels can fall below filled ones. This has two forms:
+
+- The shift goes to zero in the middle of the SCF. The geometry decides that, and
+  =tolerance= has no part in it. With AM1, 589 of 40,000 random geometries close
+  to the minimum of trans-HCOH gave the higher state, 4.3 to 5.1 eV up.
+- The shift goes to zero at the end, and rounding asks for one more step. A change
+  of 1e-14 angstrom can bring the error or remove it. With AM1, 33 of 223,928
+  energies of CH3O+ at =tolerance = 1e-5= were 4.5 eV too high, and a chain of
+  (CH)2 cells has it at =1e-6=.
+
+mopacc replaces =fock2= and =pulay= for this and calls the routines of OpenMOPAC.
+It reads the shift in each Fock matrix and starts the converger again from the
+newest matrix when the shift has changed. An SCF with a constant shift stays as it
+is. This covers energies, gradients, relaxation, frequencies and sessions.
+
+The same limits as for the labels apply: Linux, a shared OpenMOPAC built by
+gfortran, and mopacc loaded before OpenMOPAC. =meson setup= prints
+=pulay: guarded= when the first two hold. Elsewhere the SCF runs as in OpenMOPAC,
+and =message= does not say so.
+
 * Units
 
 Geometry stays on the argument list. Results are Hartree / Hartree/Bohr, same

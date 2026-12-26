@@ -90,6 +90,8 @@ typedef struct MopacCResult {
   double energy_h;      /**< heat of formation converted to Hartree */
   double dipole_debye[3];
   double stress_gpa[6]; /**< Voigt xx,yy,zz,yz,xz,xy; 0 if unavailable */
+  /** "ok", or the reason for ok = 0. A MOZYME run adds a note when mopacc
+   * could not blank OpenMOPAC's atom labels, see the rgpot guide. */
   char message[512];
 } MopacCResult;
 
