@@ -108,11 +108,12 @@ a =+= or =-= in that memory for a charge on the atom, so a valid molecule can
 fail with "ERROR DETECTED IN SUBROUTINE CHECK" or get a wrong energy. mopacc
 blanks the labels in every call. The conventional solver does not read them.
 
-mopacc replaces OpenMOPAC's setup routine for this, which works on Linux with a
-shared OpenMOPAC built by gfortran. It does not work when the process loaded
-OpenMOPAC before mopacc. The run goes on without it then, and =message= of a
-MOZYME result, "ok" or an error, ends with a note that mopacc could not blank
-the labels. Load mopacc first, or use the conventional solver.
+mopacc replaces OpenMOPAC's setup routine for this, which works in a native Linux
+build of a shared mopacc against a shared OpenMOPAC built by gfortran. A cross
+build or =-Ddefault_library=static= leaves it out. It does not work when the
+process loaded OpenMOPAC before mopacc. The run goes on without it then, and
+=message= of a MOZYME result, "ok" or an error, ends with a note that mopacc
+could not blank the labels. Load mopacc first, or use the conventional solver.
 
 * Conventional SCF and the level shift of OpenMOPAC
 
@@ -134,11 +135,11 @@ It reads the shift in each Fock matrix and starts the converger again from the
 newest matrix when the shift has changed. An SCF with a constant shift stays as it
 is. This covers energies, gradients, relaxation, frequencies and sessions.
 
-The same limits as for the labels apply: Linux, a shared OpenMOPAC built by
-gfortran, and mopacc loaded before OpenMOPAC. =meson setup= prints
-=pulay: guarded= when the first two hold and warns otherwise. On macOS and
-Windows, with a static OpenMOPAC, or when the process loaded OpenMOPAC first, the
-SCF runs as in OpenMOPAC. =message= of a conventional result with =ok = 1= then is
+The same limits as for the labels apply: a native Linux build of a shared mopacc,
+a shared OpenMOPAC built by gfortran, and mopacc loaded before OpenMOPAC.
+=meson setup= prints =pulay: guarded= when the build meets the first two and warns
+otherwise. On macOS and Windows, with a static mopacc or OpenMOPAC, in a cross
+build, or when the process loaded OpenMOPAC first, the SCF runs as in OpenMOPAC. =message= of a conventional result with =ok = 1= then is
 "ok (mopacc could not guard OpenMOPAC's SCF: the result can belong to a higher
 state than the ground state)". Nothing shows whether that happened. Compare such an
 energy with one from a guarded build where the state matters.
