@@ -136,8 +136,12 @@ is. This covers energies, gradients, relaxation, frequencies and sessions.
 
 The same limits as for the labels apply: Linux, a shared OpenMOPAC built by
 gfortran, and mopacc loaded before OpenMOPAC. =meson setup= prints
-=pulay: guarded= when the first two hold. Elsewhere the SCF runs as in OpenMOPAC,
-and =message= does not say so.
+=pulay: guarded= when the first two hold and warns otherwise. On macOS and
+Windows, with a static OpenMOPAC, or when the process loaded OpenMOPAC first, the
+SCF runs as in OpenMOPAC. =message= of a conventional result with =ok = 1= then is
+"ok (mopacc could not guard OpenMOPAC's SCF: the result can belong to a higher
+state than the ground state)". Nothing shows whether that happened. Compare such an
+energy with one from a guarded build where the state matters.
 
 * Units
 

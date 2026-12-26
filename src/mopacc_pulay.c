@@ -12,10 +12,13 @@
  * same in iter.F90.
  *
  * It needs the ELF symbol lookup of Linux and gfortran's names and array layout.
- * meson.build defines MOPACC_WRAP_MOPAC_PULAY where they are there. */
+ * meson.build defines MOPACC_WRAP_MOPAC_PULAY where they are there. Whatever is
+ * missing leaves the SCF as it is, and mopacc_pulay_guarded() says so. */
+#define _GNU_SOURCE
+#include "mopacc_pulay.h"
+
 #ifdef MOPACC_WRAP_MOPAC_PULAY
 
-#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <math.h>
 #include <stddef.h>
@@ -52,6 +55,16 @@ static _Thread_local struct {
   double mixed; /* in the matrices that pulay holds */
 } g_spin[2];
 
+static _Thread_local int g_shifts_read;
+static _Thread_local int g_shifts_missed;
+
+int mopacc_pulay_guarded(void) {
+  int guarded = g_shifts_read > 0 && g_shifts_missed == 0;
+  g_shifts_read = 0;
+  g_shifts_missed = 0;
+  return guarded;
+}
+
 /* A process can hold two OpenMOPAC libraries: use the one that calls. */
 static void *routine_of(void *caller, const char *name, void *own) {
   Dl_info info;
@@ -68,7 +81,7 @@ static void *routine_of(void *caller, const char *name, void *own) {
 }
 
 /* Before fock2 adds the electrons, f is h + shift * (p - 1). */
-static void read_shift(void *caller, const double *f, const double *p,
+static int read_shift(void *caller, const double *f, const double *p,
                        int numat, const int *nlast) {
   const struct real_array *h =
       routine_of(caller, "__common_arrays_c_MOD_h", NULL);
@@ -86,7 +99,7 @@ static void read_shift(void *caller, const double *f, const double *p,
       h->type != GFORTRAN_REAL || h->elem_len != sizeof(double) ||
       h->stride != 1 || h->lower != 1 ||
       h->upper < orbitals * (orbitals + 1) / 2) {
-    return;
+    return 0;
   }
   /* The arrays can be longer than the triangle of the orbitals. */
   for (i = 0; i < orbitals; ++i) {
@@ -103,6 +116,7 @@ static void read_shift(void *caller, const double *f, const double *p,
     g_spin[1].mixed = 0.0;
   }
   g_spin[spin].shift = qq > 0.0 ? dq / qq : 0.0;
+  return 1;
 }
 
 void fock2_(double *f, double *ptot, double *p, double *w, double *wj,
@@ -115,7 +129,11 @@ void fock2_(double *f, double *ptot, double *p, double *w, double *wj,
   static _Thread_local fock2_fn fock2;
   void *caller = __builtin_return_address(0);
   if (*mode == WHOLE_SYSTEM && *numat > 0) {
-    read_shift(caller, f, p, *numat, nlast);
+    if (read_shift(caller, f, p, *numat, nlast)) {
+      g_shifts_read = 1;
+    } else {
+      g_shifts_missed = 1;
+    }
   }
   if (caller != known_caller) {
     void *found = routine_of(caller, "fock2_", (void *)(size_t)fock2_);
@@ -149,5 +167,5 @@ void pulay_(double *f, double *p, int *n, double *fppf, double *fock,
 }
 
 #else
-typedef int mopacc_pulay_is_not_replaced;
+int mopacc_pulay_guarded(void) { return 0; }
 #endif

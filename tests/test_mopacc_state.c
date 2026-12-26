@@ -4,11 +4,12 @@
    without the guard in src/mopacc_pulay.c. For the other two it happens at the
    end and the last bits of the coordinates decide it, so this counts wrong
    energies over many small steps: about 50 of 1000 for CH3O+ and 8 of 300 for the
-   chain, by 105 and 221 kcal/mol. */
+   chain, by 105 and 221 kcal/mol. A build without the guard has to say so. */
 #include "mopacc.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 struct system {
   const char *name;
@@ -69,10 +70,11 @@ int main(void) {
       MopacCResult r;
       pos[0] = s->pos[0] + k * s->step;
       r = mopacc_energy(s->n, pos, s->z, &p, sizeof(p));
-      if (r.ok != 1 || !(fabs(r.energy_h - s->energy_h) < 1.0e-3)) {
+      if (r.ok != 1 || strcmp(r.message, "ok") != 0 ||
+          !(fabs(r.energy_h - s->energy_h) < 1.0e-3)) {
         if (wrong++ == 0) {
-          fprintf(stderr, "%s, step %d: ok=%d energy_h=%.8f, expected %.4f\n",
-                  s->name, k, r.ok, r.energy_h, s->energy_h);
+          fprintf(stderr, "%s, step %d: ok=%d energy_h=%.8f, expected %.4f: %s\n",
+                  s->name, k, r.ok, r.energy_h, s->energy_h, r.message);
         }
       }
     }
@@ -81,7 +83,11 @@ int main(void) {
   }
   return failures != 0;
 #else
-  puts("no guard in this build");
-  return SYSTEMS[0].n == 0;
+  const struct system *s = &SYSTEMS[0];
+  MopacCResult r = mopacc_energy(s->n, s->pos, s->z, NULL, 0);
+  printf("no guard in this build: %s\n", r.message);
+  return mopacc_available() &&
+         (r.ok != 1 ||
+          strstr(r.message, "could not guard OpenMOPAC's SCF") == NULL);
 #endif
 }

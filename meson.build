@@ -131,6 +131,9 @@ if has_mopac
   endif
   summary('labels', 'SETUP' in wrapped ? 'blanked' : 'as OpenMOPAC leaves them', section: 'OpenMOPAC')
   summary('pulay', 'PULAY' in wrapped ? 'guarded' : 'as in OpenMOPAC', section: 'OpenMOPAC')
+  if 'PULAY' not in wrapped
+    warning('The conventional SCF is not guarded: OpenMOPAC, up to 23.2.6, can return a higher state than the ground state. The guard needs Linux and a shared OpenMOPAC built by gfortran.')
+  endif
 else
   lib_sources = ['src/mopacc_stub.c']
   lib_inc = [inc]

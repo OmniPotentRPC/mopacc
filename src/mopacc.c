@@ -2,6 +2,7 @@
 
 #include "mopac.h"
 #include "mopacc_labels.h"
+#include "mopacc_pulay.h"
 
 #include <float.h>
 #include <limits.h>
@@ -45,6 +46,8 @@ enum MopacOp { MOPACC_OP_SCF = 0, MOPACC_OP_RELAX = 1, MOPACC_OP_VIBE = 2 };
 static _Thread_local char g_last_error[512] = "";
 /* The next message reports a MOZYME run whose atom labels were not blanked. */
 static _Thread_local int g_labels_unset;
+/* The next message reports a conventional SCF that can be in a higher state. */
+static _Thread_local int g_state_unguarded;
 static MopacCParams g_params;
 static int g_params_set;
 static struct MopacCCell g_cell;
@@ -312,13 +315,19 @@ static void fill_result_props(MopacCResult *r,
 }
 
 static void put_message(MopacCResult *r, const char *msg) {
-  static const char note[] =
-      " (mopacc could not blank OpenMOPAC's atom labels: MOZYME can fail for a "
-      "valid molecule or return a wrong energy)";
-  int room = (int)(sizeof(r->message) - sizeof(note));
-  snprintf(r->message, sizeof(r->message), "%.*s%s", room, msg ? msg : "",
-           g_labels_unset ? note : "");
+  const char *note = "";
+  int room;
+  if (g_labels_unset) {
+    note = " (mopacc could not blank OpenMOPAC's atom labels: MOZYME can fail "
+           "for a valid molecule or return a wrong energy)";
+  } else if (g_state_unguarded) {
+    note = " (mopacc could not guard OpenMOPAC's SCF: the result can belong to "
+           "a higher state than the ground state)";
+  }
+  room = (int)(sizeof(r->message) - 1 - strlen(note));
+  snprintf(r->message, sizeof(r->message), "%.*s%s", room, msg ? msg : "", note);
   g_labels_unset = 0;
+  g_state_unguarded = 0;
 }
 
 static MopacCResult bail(const char *msg) {
@@ -569,6 +578,7 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
     fresh_restart = 1;
   }
 
+  (void)mopacc_pulay_guarded();
   if (p->solver == MOPACC_SOLVER_MOZYME) {
     (void)mopacc_labels_blanked();
     if (op == MOPACC_OP_RELAX) {
@@ -623,6 +633,9 @@ static MopacCResult run_job(const MopacCParams *p, const struct MopacCCell *cell
   }
 
   r.ok = 1;
+  /* OpenMOPAC runs no SCF without valence electrons. */
+  g_state_unguarded = p->solver == MOPACC_SOLVER_MOPAC && spin.electrons > 0 &&
+                      !mopacc_pulay_guarded();
   copy_errors(&prop, msg, sizeof(msg));
   put_message(&r, msg);
   set_error("");
